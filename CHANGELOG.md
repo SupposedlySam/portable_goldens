@@ -1,3 +1,22 @@
+## 0.2.0
+
+- `golden_test_markers:` in the pubspec's `portable_goldens:` block lists more markers a baseline
+  build finds golden test files by, beside `matchesGoldenFile`. A test that draws through a
+  wrapper, such as alchemist's `goldenTest`, never says `matchesGoldenFile` in its own file, and
+  its goldens could not be built. The markers are part of the baseline's name in the cache, as
+  the setup steps are, so a build that ran without them is not reused. A golden a build did not
+  write fails naming the markers it ran by and this key.
+  ([#1](https://github.com/SupposedlySam/portable_goldens/issues/1))
+- The README and `llms.txt` no longer say alchemist's `goldenTest` takes the compare back. With
+  its default `diffThreshold` of 0 it compares through the installed comparator; above 0 it throws
+  `UnsupportedError`.
+- Breaking, in `package:portable_goldens/baselines.dart`: `BuildConfig` reads the pubspec's
+  `portable_goldens:` block, in place of `SetupSteps.read` and `SetupSteps.parse`, and names the
+  cache unit, in place of `SetupSteps.unitOf`. `BaselineBuilder` takes a `config` in place of
+  `setup` and `goldenTestMarker`, and `MachineGoldens` no longer takes a `goldenTestMarker`.
+  `configKey` and `defaultGoldenTestMarker` are exported from the same library as before.
+  `PortableGoldenComparator` and the commands are unchanged.
+
 ## 0.1.0
 
 - `PortableGoldenComparator`: compares each golden exactly against this machine's render of the

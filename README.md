@@ -58,15 +58,17 @@ What follows from that:
   tree's.
 - macOS, Linux or Windows. On Windows a setup step is batch syntax (see
   [Generated code: setup steps](#generated-code-setup-steps)).
-- Tests that use `matchesGoldenFile` with Flutter's own `LocalFileComparator`. A package that
-  swaps in its own comparator during each test, as alchemist's `goldenTest` does, takes the
-  compare back from portable_goldens.
+- Tests that compare through `matchesGoldenFile`, directly or through a wrapper such as
+  alchemist's `goldenTest` (see [Golden test markers](#golden-test-markers)). A package that
+  swaps in its own comparator during a test takes the compare back from portable_goldens.
+  alchemist 0.14 does that only for a test with `diffThreshold` above 0, and then refuses with an
+  `UnsupportedError`, because the installed comparator is not a plain `LocalFileComparator`.
 
 ## Setup
 
 ```yaml
 dev_dependencies:
-  portable_goldens: ^0.1.0
+  portable_goldens: ^0.2.0
 ```
 
 ```dart
@@ -123,6 +125,25 @@ the cache ([Where baselines live](#where-baselines-live)): changing them builds 
 never reuses ones built with other steps. A misspelled key, a step that is not a string, or YAML
 that does not parse fails every golden, and `prepare`, `report` and `verify`, naming the file and
 the problem, rather than building without the step. `prune` does not read the steps.
+
+### Golden test markers
+
+A baseline build runs only the commit's test files that make goldens: those whose source contains
+`matchesGoldenFile`. A test that draws through a wrapper never says that in its own file, so name
+the wrapper in your `pubspec.yaml`:
+
+```yaml
+portable_goldens:
+  golden_test_markers:
+    - goldenTest            # alchemist
+```
+
+A test file is then run when its source contains `matchesGoldenFile` or any marker listed. A
+marker is plain text, matched anywhere in the file. Too broad a marker only runs extra files;
+too narrow a marker leaves a golden unbuilt, and the test fails saying it was not written and
+naming this key. The markers are read like the setup steps, from the pubspec as it is now, and
+they are part of the baseline's name in the cache in the same way, so a build that ran without a
+marker is never read as one that ran with it.
 
 ## Day to day
 
@@ -425,8 +446,8 @@ Set `PORTABLE_GOLDENS_CACHE` to put it somewhere else. The layout:
 
 The unit is the package's folder in its repository (`root` at the top), so two packages of one
 monorepo never fill each other's folder. A package with [setup steps](#generated-code-setup-steps)
-adds a hash of them (`root@<16 hex digits>`), so baselines built with other steps, or with none,
-are never read. `prune` reclaims the space of baselines nobody needs; the modification times of
+or [golden test markers](#golden-test-markers) adds a hash of them (`root@<16 hex digits>`), so
+baselines built with other steps or markers, or with none, are never read. `prune` reclaims the space of baselines nobody needs; the modification times of
 `manifest.json` and `.complete` are when they were last used, which is what it goes by. Deleting
 any of it by hand is safe too, and costs a rebuild.
 
@@ -449,8 +470,8 @@ The first golden that needs a commit's baselines builds all of them at once:
      URL; a failure is a build failure naming that step.
 3. Run `flutter pub get`, then each [setup step](#generated-code-setup-steps), then
    `flutter test --update-goldens <files>` in the package, with the same SDK as the test. The
-   files are the commit's own test files whose source contains `matchesGoldenFile`, or all of
-   `test/` when none does.
+   files are the commit's own test files whose source contains `matchesGoldenFile` or a
+   [golden test marker](#golden-test-markers), or all of `test/` when none does.
 4. Keep every png the run wrote, judged by mtime. The images checked out from git are never taken
    for renders. A golden the run did not write is a failure.
 5. Remove the worktree.

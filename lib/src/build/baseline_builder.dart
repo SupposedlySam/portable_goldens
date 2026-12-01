@@ -1,10 +1,10 @@
 import 'dart:io';
 
+import 'package:portable_goldens/src/build/build_config.dart';
 import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 import 'package:portable_goldens/src/build/golden_test_files.dart';
 import 'package:portable_goldens/src/build/path_overrides.dart';
 import 'package:portable_goldens/src/build/png_snapshot.dart';
-import 'package:portable_goldens/src/build/setup_steps.dart';
 import 'package:portable_goldens/src/build/throwaway_checkout.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
 import 'package:portable_goldens/src/machine/flutter_sdk.dart';
@@ -22,9 +22,6 @@ import 'package:portable_goldens/src/store/build_failure.dart';
 /// paths of the throwaway checkout, and nothing in the child builds.
 const childEnvironmentVariable = 'PORTABLE_GOLDENS_CHILD';
 
-/// The default marker of a golden test file.
-const defaultGoldenTestMarker = 'matchesGoldenFile';
-
 /// Renders one commit's goldens on this machine.
 final class BaselineBuilder {
   /// A builder for [repo]'s package, running the `flutter` of [sdk].
@@ -32,8 +29,7 @@ final class BaselineBuilder {
     required this.repo,
     required this.sdk,
     required this.environment,
-    this.setup = SetupSteps.none,
-    this.goldenTestMarker = defaultGoldenTestMarker,
+    this.config = BuildConfig.none,
     ProcessRunner runProcess = Process.run,
   }) : _run = runProcess;
 
@@ -47,11 +43,9 @@ final class BaselineBuilder {
   /// This process's environment, which the child inherits.
   final Map<String, String> environment;
 
-  /// What the checkout runs after `pub get`, before its tests.
-  final SetupSteps setup;
-
-  /// A test file at the commit is run when its source contains this.
-  final String goldenTestMarker;
+  /// How the build runs: the setup steps, and the markers its test files
+  /// are found by.
+  final BuildConfig config;
 
   final ProcessRunner _run;
 
@@ -66,7 +60,7 @@ final class BaselineBuilder {
   /// The commit's own tests, not this checkout's: the committed png is what
   /// that commit's code drew on the machine that committed it, so the same
   /// code drawn here is what this machine should match. The tests run are
-  /// the files [GoldenTestFiles] finds.
+  /// the files [GoldenTestFiles] finds by the [config]'s markers.
   ///
   /// The checkout goes beside [into], so a build killed before its cleanup
   /// leaves it where the next build's sweep finds it, and not in the system
@@ -75,7 +69,7 @@ final class BaselineBuilder {
   /// Before its `pub get`, the checkout gets what a `git worktree` leaves
   /// out: its submodules, and [PathOverrides] for the path dependencies
   /// outside the repository, which its relative paths no longer reach. After
-  /// it, the [setup] steps run, in the platform's [Shell].
+  /// it, the [config]'s setup steps run, in the platform's [Shell].
   ///
   /// Throws [CheckoutUnavailable] when git cannot check the commit out, and
   /// [BuildFailure] when the commit's submodules, `pub get`, a setup step or
@@ -109,8 +103,9 @@ final class BaselineBuilder {
     final testArgs = [
       'test',
       '--update-goldens',
-      ...GoldenTestFiles(package, marker: goldenTestMarker).arguments,
+      ...GoldenTestFiles(package, markers: config.markers).arguments,
     ];
+    final setup = config.setup;
     final flutter = sdk.flutter;
     final shell = Shell.current;
     final submodules = checkout.hasSubmodules;

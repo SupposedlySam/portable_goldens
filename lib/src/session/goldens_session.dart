@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:portable_goldens/src/build/baseline_builder.dart';
+import 'package:portable_goldens/src/build/build_config.dart';
 import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
@@ -139,8 +140,8 @@ final class ActiveSession extends GoldensSession {
   final _fills = <String, Future<void>>{};
 
   // The package's folder in the cache, apart from baselines built with
-  // other setup steps.
-  String get _unit => builder.setup.unitOf(repo.location.unit);
+  // other setup steps or test markers.
+  String get _unit => builder.config.unitOf(repo.location.unit);
 
   @override
   Directory get machineDir => store.machineDir;
@@ -193,8 +194,12 @@ final class ActiveSession extends GoldensSession {
       command: baselines.command ?? '(not recorded)',
       message:
           'its golden tests ran on this machine and did not write '
-          '$inPackage. Is the test that draws it in a file whose source '
-          'contains "${builder.goldenTestMarker}"?',
+          '$inPackage. A build runs the test files whose source contains '
+          '${builder.config.markers.map((m) => '"$m"').join(' or ')}. If '
+          'the test that draws it calls a wrapper instead, such as '
+          "alchemist's goldenTest, list the wrapper's name under "
+          '`$configKey: ${BuildConfig.goldenTestMarkersKey}:` in '
+          'pubspec.yaml.',
     );
   }
 

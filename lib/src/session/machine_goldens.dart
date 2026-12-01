@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:portable_goldens/src/build/baseline_builder.dart';
-import 'package:portable_goldens/src/build/setup_steps.dart';
+import 'package:portable_goldens/src/build/build_config.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
 import 'package:portable_goldens/src/machine/flutter_sdk.dart';
@@ -35,7 +35,6 @@ final class MachineGoldens {
     Map<String, String>? environment,
     this._key,
     this._cacheRoot,
-    this.goldenTestMarker = defaultGoldenTestMarker,
     this._runProcess = Process.run,
   }) : environment = environment ?? Platform.environment;
 
@@ -44,9 +43,6 @@ final class MachineGoldens {
 
   /// The environment this runs in.
   final Map<String, String> environment;
-
-  /// A commit's test file builds baselines when its source contains this.
-  final String goldenTestMarker;
 
   final MachineKey? _key;
   final String? _cacheRoot;
@@ -156,8 +152,7 @@ final class MachineGoldens {
         // Read once per process, and only where a build may run. A
         // configuration this cannot read throws [SetupConfigError] out of
         // every question, so every golden fails naming it.
-        setup: SetupSteps.read(packageDir),
-        goldenTestMarker: goldenTestMarker,
+        config: BuildConfig.read(packageDir),
         runProcess: _runProcess,
       ),
       base: base,

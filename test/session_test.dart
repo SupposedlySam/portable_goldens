@@ -347,7 +347,12 @@ void main() {
         isA<BuildFailure>().having(
           (f) => f.message,
           'message',
-          contains('did not write test/goldens/b.png'),
+          allOf(
+            contains('did not write test/goldens/b.png'),
+            // Where to look: the markers it ran by, and how to add one.
+            contains('source contains "matchesGoldenFile".'),
+            contains('`portable_goldens: golden_test_markers:`'),
+          ),
         ),
       ),
     );
@@ -667,6 +672,93 @@ void main() {
     },
   );
 
+  group("the package's golden test markers", () {
+    // alchemist's `goldenTest` says `matchesGoldenFile` inside alchemist,
+    // never in the test's own file (portable_goldens#1).
+    // With the goldens in the same commit: a build checks out the commit
+    // that last changed the png, which must have the file to run it.
+    Future<void> addWrapperTest() async {
+      repo
+        ..write('test/c_test.dart', '// draws with goldenTest(...)\n')
+        ..write('test/goldens/a.png', 'committed a, by the wrapper')
+        ..write('test/goldens/b.png', 'committed b, by the wrapper');
+      await repo.commit('a test that draws through a wrapper');
+    }
+
+    void configure(List<String> markers) => repo.write(
+      'pubspec.yaml',
+      'name: app\nportable_goldens:\n  golden_test_markers:\n'
+          '${markers.map((m) => '    - "$m"\n').join()}',
+    );
+
+    test('without any, a file that draws through a wrapper is not run, and '
+        'the failure says how to add one', () async {
+      await addWrapperTest();
+      final flutter = FakeFlutter(renders: ['test/goldens/a.png']);
+
+      await expectLater(
+        session(flutter).baselineFor('test/goldens/b.png'),
+        throwsA(
+          isA<BuildFailure>().having(
+            (f) => f.message,
+            'message',
+            contains("alchemist's goldenTest"),
+          ),
+        ),
+      );
+      expect(flutter.testRuns.single.args, [
+        'test',
+        '--update-goldens',
+        'test/a_test.dart',
+      ]);
+    });
+
+    test('a file that contains one is run beside the default ones, into a '
+        'folder of its own, so a build from before is not reused', () async {
+      await addWrapperTest();
+      final before = await session(
+        FakeFlutter(),
+      ).baselineFor('test/goldens/a.png') as MachineBaseline;
+      configure(['goldenTest']);
+      final flutter = FakeFlutter();
+
+      final after = await session(
+        flutter,
+      ).baselineFor('test/goldens/a.png') as MachineBaseline;
+
+      expect(flutter.testRuns.single.args, [
+        'test',
+        '--update-goldens',
+        'test/a_test.dart',
+        'test/c_test.dart',
+      ]);
+      expect(after.file.path, isNot(before.file.path));
+      expect(
+        after.file.path,
+        contains(
+          '/${const BuildConfig(goldenTestMarkers: ['goldenTest']).unitOf('root')}/',
+        ),
+      );
+    });
+
+    test('the failure names every marker the build ran by', () async {
+      await addWrapperTest();
+      configure(['goldenTest']);
+
+      await expectLater(
+        session(FakeFlutter(renders: ['test/goldens/a.png']))
+            .baselineFor('test/goldens/b.png'),
+        throwsA(
+          isA<BuildFailure>().having(
+            (f) => f.message,
+            'message',
+            contains('source contains "matchesGoldenFile" or "goldenTest".'),
+          ),
+        ),
+      );
+    });
+  });
+
   group("the package's setup steps", () {
     // Steps that sh and cmd both run as written: a step runs in the OS's
     // own shell, which is cmd on Windows, where `printf` is not a command
@@ -716,7 +808,9 @@ void main() {
       expect(flutter.testRuns.single.env['PATH'], step.env['PATH']);
       expect(
         (baseline as MachineBaseline).file.path,
-        contains('/${const SetupSteps([generate]).unitOf('root')}/'),
+        contains(
+          '/${const BuildConfig(setup: SetupSteps([generate])).unitOf('root')}/',
+        ),
       );
     });
 

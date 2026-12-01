@@ -18,12 +18,13 @@ the package to a project, running its goldens, or changing this package.
 It is NOT the right tool when:
 
 - the repository has no git history available (a shallow CI clone falls back to plain compares);
-- the tests use a package that installs its own comparator inside each test, such as alchemist's
-  `goldenTest`; it replaces this comparator for the test.
+- the tests use a package that installs its own comparator inside each test; it replaces this
+  comparator for the test. alchemist's `goldenTest` does so only with a `diffThreshold` above 0,
+  and then throws `UnsupportedError`; with the default 0 it compares through this one.
 
 ## Adding it to a project
 
-1. `dev_dependencies: portable_goldens: ^0.1.0`
+1. `dev_dependencies: portable_goldens: ^0.2.0`
 2. Create `test/flutter_test_config.dart`:
 
    ```dart
@@ -40,7 +41,9 @@ It is NOT the right tool when:
    If the file already exists, add the `install()` call before `await testMain()`. If another
    comparator is already set there, `install()` leaves it and says so once on stderr;
    `install(strict: true)` throws instead.
-3. Leave the tests alone: they keep calling `matchesGoldenFile`.
+3. Leave the tests alone: they keep calling `matchesGoldenFile`. If they call it through a
+   wrapper (alchemist's `goldenTest`), list the wrapper under `portable_goldens:
+   golden_test_markers:` in `pubspec.yaml`, or a baseline build never runs those files.
 4. In CI, check out with full history (`fetch-depth: 0` on GitHub Actions) and cache
    `~/.cache/portable_goldens` (Linux) between runs. README.md, "In CI", has a workflow.
 
@@ -139,7 +142,7 @@ repository or the package; no commit has it; its commit cannot be checked out.
 | `session/` | `MachineGoldens` and the sealed `GoldensSession` (fallback or active): which baseline a golden uses, why it falls back (the sealed `FallbackReason`), branch changes |
 | `machine/` | `MachineKey` (what goes in the key) and `FlutterSdk` (where the engine and framework revisions are read) |
 | `store/` | `BaselineStore` and `CommitBaselines`: cache layout, lock, completion marker, build-mark-rename, sweep, atomic writes |
-| `build/` | `BaselineBuilder`: the throwaway worktree and its submodules, `PathOverrides`, `SetupSteps` (the pubspec's setup steps, and the unit they name), which test files to run, the child `flutter test`, which pngs it wrote |
+| `build/` | `BaselineBuilder`: the throwaway worktree and its submodules, `PathOverrides`, `BuildConfig` (the pubspec's `portable_goldens:` block: setup steps and golden test markers, and the unit they name), `SetupSteps`, which test files to run, the child `flutter test`, which pngs it wrote |
 | `git/` | `GitRepo` (every git question asked), `PackageLocation` (absolute, repo- and package-relative paths), `PathStyle` (every comparison of a path with a folder, `/` and `\`) and `CommitReachability` (is a commit still on a branch, tag or checkout) |
 | `prune/` | `CacheInventory` (what the cache holds), `PrunePolicy` (what goes, and why) and `CachePruner` (removes it, under each unit's lock) |
 | `process/` | `ProcessRunner`, the one seam every process launch goes through, and `Shell`, how a configured command line runs on this OS |
@@ -157,9 +160,9 @@ Rules the code already follows. Keep them:
 - Cache writes are atomic (a temporary file or folder, then a rename), because every test file
   runs in its own process and they all open the store at once.
 - No dependencies beyond `flutter`, `flutter_test` and `yaml`, which is why `cli/` parses its
-  own arguments. `yaml` reads the setup steps: it is the Dart team's, its own dependencies are
-  already resolved for `flutter` and `flutter_test`, so it adds one package, and a hand-written
-  reader would misread YAML silently.
+  own arguments. `yaml` reads the `portable_goldens:` block: it is the Dart team's, its own
+  dependencies are already resolved for `flutter` and `flutter_test`, so it adds one package, and
+  a hand-written reader would misread YAML silently.
 - No `!` in `lib/` or `bin/`: `tool/check_null_assertions.sh` fails on one.
 - A command never calls `exit` or touches `stdout` itself; it writes to its `CommandContext` and
   returns an `ExitCode`, so the tests run it in process.
