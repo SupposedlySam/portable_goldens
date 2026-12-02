@@ -68,7 +68,7 @@ What follows from that:
 
 ```yaml
 dev_dependencies:
-  portable_goldens: ^0.4.0
+  portable_goldens: ^0.5.0
 ```
 
 ```dart
@@ -521,14 +521,15 @@ monorepo never fill each other's folder. A package with [setup steps](#generated
 [golden test markers](#golden-test-markers) or [extra test runs](#extra-test-runs) adds a hash
 of them (`root@<16 hex digits>`), so baselines built with others, or with none, are never read.
 `.complete` also records the format of the build that wrote the folder, and a folder from an
-older format is rebuilt in place: 0.3.0 rebuilds every baseline once. `prune` reclaims the space
+older format is rebuilt in place: 0.3.0 rebuilds every baseline once. A narrowed build writes
+format 3 and a full one format 2; 0.4.0 and before read 3 as unknown and rebuild the folder. `prune` reclaims the space
 of baselines nobody needs; the modification times of `manifest.json` and `.complete` are when
 they were last used, which is what it goes by. Deleting any of it by hand is safe too, and costs
 a rebuild.
 
 ### Building a baseline
 
-The first golden that needs a commit's baselines builds all of them at once:
+The first golden that needs a commit's baselines builds them:
 
 1. Run `git worktree prune`, then `git worktree add --detach <checkout> <commit>`, with the
    repository's hooks off. The checkout is `.<unit>.tmp-<pid>-<time>-checkout`, beside the build's
@@ -548,13 +549,30 @@ The first golden that needs a commit's baselines builds all of them at once:
    `flutter test --update-goldens <files>` in the package, with the same SDK as the test, and
    then each of the [extra test runs](#extra-test-runs). The files are the commit's own test
    files whose source contains `matchesGoldenFile` or a
-   [golden test marker](#golden-test-markers), or all of `test/` when none does.
+   [golden test marker](#golden-test-markers), or all of `test/` when none does; and of those,
+   only the ones near the goldens the commit changed ([Narrowed builds](#narrowed-builds)).
 4. Keep every png the runs wrote, judged by mtime. The images checked out from git are never
    taken for renders. A golden the runs did not write is a failure.
 5. Remove the worktree.
 
 The child run has `PORTABLE_GOLDENS_CHILD=1` set and `FLUTTER_TEST` unset, so it compares with the
 committed image and never builds in turn.
+
+### Narrowed builds
+
+A commit's baselines are needed for the goldens it changed: each golden's baseline is the render
+of the commit that last changed its png. So a build runs only the test files near those goldens,
+not the whole golden suite. The goldens are the pngs under `test/` the commit added or modified
+(for a merge, those it differs in from every parent, as `git log -1 -- <png>` sees it). A test
+file is near a golden when its folder is the golden's folder or a parent of it: a test draws a
+golden at a path relative to its own file, conventionally in a `goldens/` folder beside it.
+
+It is a guess, checked. When the narrowed runs leave one of the commit's goldens unwritten (a
+test in a sibling folder that writes `../goldens/x.png`, say), the build deletes the pngs again
+and runs every file, in the same build; a build that cannot narrow, because no file is near, runs
+every file at once. A narrowed build is marked as one, and when a golden it did not draw is
+needed from it (a golden outside `test/` that the commit also changed, say), the commit is built
+again in full. A miss costs time, never a baseline.
 
 `flutter test` runs test files in parallel processes, and other worktrees may build the same
 commit, so the build is safe to race:

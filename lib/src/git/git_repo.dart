@@ -64,6 +64,36 @@ final class GitRepo {
     return sha == null || sha.isEmpty ? null : sha;
   }
 
+  /// The paths [commit] added or modified, or null when git could not say.
+  ///
+  /// The set [lastCommitOf] names [commit] for, so a build of [commit] knows
+  /// which goldens it is asked for. A merge lists only the paths that differ
+  /// from every parent (`-c`), which is when history simplification stops at
+  /// a merge; a clean merge lists none, since `git log -- <path>` follows the
+  /// side that changed it (measured, git 2.50). A root commit lists all of
+  /// its paths (`--root`). Deletions are left out: a path gone at [commit]
+  /// has nothing to build. `-z`, so a path with spaces or non-ASCII
+  /// characters is not quoted.
+  Future<List<String>?> changedIn(String commit) async {
+    final result = await this.result([
+      'diff-tree',
+      '-r',
+      '-c',
+      '-z',
+      '--root',
+      '--no-commit-id',
+      '--no-renames',
+      '--name-only',
+      '--diff-filter=d',
+      commit,
+    ]);
+    if (result == null || result.exitCode != 0) return null;
+    return [
+      for (final path in (result.stdout as String).split('\x00'))
+        if (path.isNotEmpty) path,
+    ];
+  }
+
   /// [path] as [commit] has it, or null when it has none.
   ///
   /// Read as a checkout of [commit] would write it: through the filters

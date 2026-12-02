@@ -65,6 +65,16 @@ final class BaselineBuilder {
   /// The commit's pngs under `test/` are deleted first, so every golden a
   /// test draws is written, whatever its comparator keeps.
   ///
+  /// With [narrow], only the files near the goldens [commit] changed run
+  /// ([GoldenTestFiles.narrowedTo]): those are the goldens whose baseline is
+  /// this commit's render, since [GitRepo.lastCommitOf] names it for them.
+  /// When the run leaves one of them unwritten, every file runs after all,
+  /// in the same build. Building one commit's handful of goldens then costs
+  /// the test files beside them, not the whole golden suite (#5: 77 to
+  /// 100 s a commit, for 37 commits, in one app repo). The [Built] says
+  /// whether it was narrowed, since a narrowed build may lack a golden a
+  /// test elsewhere draws.
+  ///
   /// The checkout goes beside [into], so a build killed before its cleanup
   /// leaves it where the next build's sweep finds it, and not in the system
   /// temp folder until a reboot.
@@ -77,7 +87,11 @@ final class BaselineBuilder {
   /// Throws [CheckoutUnavailable] when git cannot check the commit out, and
   /// [BuildFailure] when the commit's submodules, `pub get`, a setup step or
   /// its tests fail.
-  Future<Built> build(String commit, Directory into) async {
+  Future<Built> build(
+    String commit,
+    Directory into, {
+    bool narrow = true,
+  }) async {
     if (isChild) {
       // The comparator does not get here in a child run; this is the second
       // wall, for a caller that forgot.
@@ -93,24 +107,54 @@ final class BaselineBuilder {
       repo,
       commit,
       '${into.path}-checkout',
-      (checkout) => _render(commit, checkout, into),
+      (checkout) async => await _render(
+        commit,
+        checkout,
+        into,
+        targets: narrow ? await _changedGoldens(commit) : const [],
+      ),
     );
   }
+
+  // The pngs under `test/` that [commit] added or modified, package-relative:
+  // the goldens whose baseline is its render. Empty when git cannot say, so
+  // the build runs every file.
+  Future<List<String>> _changedGoldens(String commit) async => [
+    for (final path in await repo.changedIn(commit) ?? const <String>[])
+      if (repo.location.packagePath(path) case final inPackage?
+          when inPackage.startsWith('$_goldensFolder/') &&
+              inPackage.endsWith('.png'))
+        inPackage,
+  ];
 
   Future<Built> _render(
     String commit,
     ThrowawayCheckout checkout,
-    Directory into,
-  ) async {
+    Directory into, {
+    required List<String> targets,
+  }) async {
     final package = checkout.packageDir;
-    final files = GoldenTestFiles(package, markers: config.markers).arguments;
+    final testFiles = GoldenTestFiles(package, markers: config.markers);
+    final every = testFiles.arguments;
+    // Narrowed only when it leaves a file out: the same files are a full
+    // build, and say so.
+    final near = switch (testFiles.narrowedTo(targets)) {
+      final near? when near.length < every.length => near,
+      _ => null,
+    };
     // The default run, then each extra one, on the same files.
-    final testRuns = [
+    List<({List<String> extra, List<String> args})> testRunsOf(
+      List<String> files,
+    ) => [
       for (final extra in [const <String>[], ...config.extraTestRuns])
         (extra: extra, args: ['test', '--update-goldens', ...extra, ...files]),
     ];
+    final testRuns = testRunsOf(near ?? every);
+    final widenedRuns = near == null ? null : testRunsOf(every);
     final setup = config.setup;
     final flutter = sdk.flutter;
+    String runCommands(List<({List<String> extra, List<String> args})> runs) =>
+        [for (final run in runs) '$flutter ${run.args.join(' ')}'].join(' && ');
     final shell = Shell.current;
     final submodules = checkout.hasSubmodules;
     // Before `pub get`, which is what needs them; written now, so the
@@ -129,8 +173,17 @@ final class BaselineBuilder {
         ...setup.commands,
       ],
       shell.deletePngsCommand(_goldensFolder),
-      for (final run in testRuns) '$flutter ${run.args.join(' ')}',
+      runCommands(testRuns),
     ].join(' && ');
+    // What the command became when the narrowed runs missed a golden.
+    final widenedShown = widenedRuns == null
+        ? shown
+        : [
+            shown,
+            shell.deletePngsCommand(_goldensFolder),
+            runCommands(widenedRuns),
+          ].join(' && ');
+    var ran = shown;
     // The SDK first on the PATH: a setup step's `dart run build_runner`, or
     // a commit's test that starts `dart`, then runs the SDK the key names,
     // not whichever one the developer's PATH finds first.
@@ -143,7 +196,7 @@ final class BaselineBuilder {
       if (result != null && result.exitCode == 0) return;
       throw BuildFailure(
         commit: commit,
-        command: shown,
+        command: ran,
         message: result == null
             ? '$what could not be started'
             : '$what exited ${result.exitCode}$why',
@@ -193,26 +246,42 @@ final class BaselineBuilder {
     // untouched, and so not taken (#2). With none there, every comparator's
     // update writes. Only under `test/`, where the test files' goldens are:
     // a png elsewhere is the package's own, such as an asset.
-    _deletePngs(Directory('$package$_goldensFolder'));
-    final before = PngSnapshot.of(package);
-    for (final run in testRuns) {
-      await step(
-        run.args,
-        ['with --update-goldens', ...run.extra].join(' '),
-        why:
-            ". The build deletes the commit's pngs under $_goldensFolder/ "
-            'first, so a test that reads one as input fails here',
-      );
+    Future<List<String>> renderWith(
+      List<({List<String> extra, List<String> args})> runs,
+    ) async {
+      _deletePngs(Directory('$package$_goldensFolder'));
+      final before = PngSnapshot.of(package);
+      for (final run in runs) {
+        await step(
+          run.args,
+          ['with --update-goldens', ...run.extra].join(' '),
+          why:
+              ". The build deletes the commit's pngs under $_goldensFolder/ "
+              'first, so a test that reads one as input fails here',
+        );
+      }
+      // What the runs wrote, and only that: a png that was in the checkout
+      // and is untouched is the other machine's image, not a render of this
+      // one.
+      return PngSnapshot.of(package).writtenSince(before);
     }
-    // What the runs wrote, and only that: a png that was in the checkout and
-    // is untouched is the other machine's image, not a render of this one.
-    final written = PngSnapshot.of(package).writtenSince(before);
+
+    var written = await renderWith(testRuns);
+    var narrowed = widenedRuns != null;
+    // A golden of this commit that the files near it did not draw is drawn
+    // by a test elsewhere: every file runs, from a clean slate again, since
+    // a comparator may keep what the narrowed run wrote.
+    if (widenedRuns != null && !targets.every(written.toSet().contains)) {
+      ran = widenedShown;
+      written = await renderWith(widenedRuns);
+      narrowed = false;
+    }
     for (final path in written) {
       final copy = File('${into.path}/$path');
       copy.parent.createSync(recursive: true);
       File('$package$path').copySync(copy.path);
     }
-    return Built(written, shown);
+    return Built(written, ran, narrowed: narrowed);
   }
 
   // The package's folder of test files, whose pngs the build deletes.

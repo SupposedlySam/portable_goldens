@@ -85,7 +85,26 @@ class FakeFlutter {
     this.onFlutter,
     this.keepsUnchanged = false,
     this.testExitCodeOf,
+    this.rendersOf,
   });
+
+  /// The goldens each test file draws, by its package-relative path, when a
+  /// run draws only those of the files it is given: `test` alone is every
+  /// file. Null: every run draws [renders], whatever it is given.
+  final Map<String, List<String>>? rendersOf;
+
+  // What a `flutter test` run with [arguments] draws.
+  List<String> _drawnBy(List<String> arguments) {
+    final byFile = rendersOf;
+    if (byFile == null) return renders;
+    return {
+      for (final argument in arguments.skip(1))
+        if (argument == 'test')
+          ...byFile.values.expand((goldens) => goldens)
+        else
+          ...?byFile[argument],
+    }.toList();
+  }
 
   /// What a test run with these arguments exits with, when not
   /// [testExitCode].
@@ -103,7 +122,7 @@ class FakeFlutter {
   /// default.
   final List<int> Function(String golden, String commit)? draw;
 
-  /// The goldens a test run writes.
+  /// The goldens a test run writes, unless [rendersOf] says per file.
   final List<String> renders;
 
   /// What a test run exits with.
@@ -178,7 +197,7 @@ class FakeFlutter {
       'HEAD',
     ], workingDirectory: workingDirectory);
     final commit = (head.stdout as String).trim();
-    for (final golden in renders) {
+    for (final golden in _drawnBy(arguments)) {
       final file = File('$workingDirectory/$golden');
       final bytes =
           draw?.call(golden, commit) ??

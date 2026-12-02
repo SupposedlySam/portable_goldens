@@ -303,4 +303,64 @@ void main() {
       fakeKey(),
     );
   });
+
+  group('a narrowed build', () {
+    Future<Built> narrowed(Directory into) async {
+      await render(into, content: 'narrowed');
+      return const Built(['test/goldens/a.png'], 'fake', narrowed: true);
+    }
+
+    test('is marked as format 3 and read back as narrowed; a full build '
+        'stays format 2, which older versions read', () async {
+      final store = BaselineStore.open(cache.path, fakeKey());
+      await store.at('c0ffee', 'root').fill(narrowed);
+      await store.at('decade', 'root').fill(render);
+
+      Map<String, Object?> written(String commit) => jsonDecode(
+        CompletionMarker.fileIn(store.at(commit, 'root').dir)
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(written('c0ffee')['format'], 3);
+      expect(written('decade')['format'], 2);
+      expect(store.at('c0ffee', 'root').marker!.narrowed, isTrue);
+      expect(store.at('decade', 'root').marker!.narrowed, isFalse);
+    });
+
+    test('a marker of a format never written is not read', () async {
+      final store = BaselineStore.open(cache.path, fakeKey());
+      await store.at('c0ffee', 'root').fill(render);
+      final file = CompletionMarker.fileIn(store.at('c0ffee', 'root').dir);
+      file.writeAsStringSync(
+        file.readAsStringSync().replaceFirst('"format": 2', '"format": 4'),
+      );
+      expect(store.at('c0ffee', 'root').isComplete, isFalse);
+    });
+
+    test('is replaced by a full one when asked, and a full one is '
+        'not', () async {
+      final store = BaselineStore.open(cache.path, fakeKey());
+      await store.at('c0ffee', 'root').fill(narrowed);
+
+      var builds = 0;
+      await store.at('c0ffee', 'root').fill(narrowed);
+      expect(builds, 0, reason: 'a narrowed build is complete as it is');
+      await store.at('c0ffee', 'root').fill((into) {
+        builds++;
+        return render(into, content: 'full');
+      }, replacingNarrowed: true);
+      expect(builds, 1);
+      final baselines = store.at('c0ffee', 'root');
+      expect(baselines.marker!.narrowed, isFalse);
+      expect(
+        baselines.baseline('test/goldens/a.png')!.readAsStringSync(),
+        'full',
+      );
+
+      await store.at('c0ffee', 'root').fill((into) {
+        builds++;
+        return render(into);
+      }, replacingNarrowed: true);
+      expect(builds, 1, reason: 'a full build is not replaced');
+    });
+  });
 }

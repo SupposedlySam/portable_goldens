@@ -1,3 +1,22 @@
+## 0.5.0
+
+A baseline build runs only the test files near the goldens its commit changed.
+([#5](https://github.com/SupposedlySam/portable_goldens/issues/5))
+
+- A commit's baselines are needed for the pngs it added or modified, since each golden's baseline
+  is the render of the commit that last changed it. The build now runs the marked test files whose
+  folder is such a png's folder or a parent of it, instead of every marked file. When that leaves
+  one of the commit's pngs unwritten, the build runs every file after all, in the same build. See
+  [Narrowed builds](README.md#narrowed-builds).
+- A narrowed build's `.complete` is format 3, a full one format 2. When a golden is needed from a
+  narrowed build that did not draw it, the commit is built again in full. 0.4.0 and before read
+  format 3 as unknown and rebuild the folder, so going back a version costs a rebuild, never a
+  wrong baseline.
+- `MachineGoldens.build` takes the goldens it is asked for (`goldens:`), and `prepare` passes
+  them, so it rebuilds a narrowed commit that lacks one before it says every baseline is in place.
+- New in the `baselines.dart` API, all additive: `GitRepo.changedIn`, `BaselineBuilder.build`'s
+  `narrow:` (default true), `Built.narrowed`, `CommitBaselines.fill`'s `replacingNarrowed:`.
+
 ## 0.4.0
 
 Fallbacks are visible, can be made to fail, and can go to a project's own comparator.

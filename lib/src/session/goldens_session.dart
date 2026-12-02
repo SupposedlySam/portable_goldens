@@ -36,8 +36,13 @@ sealed class GoldensSession {
   /// How this branch changed the golden at [path], or null.
   Future<BranchChange?> branchChange(String path);
 
-  /// Builds [commit]'s baselines, once.
-  Future<void> build(String commit);
+  /// Builds [commit]'s baselines, once, with [goldens] (package-relative)
+  /// among them if the commit's tests draw them.
+  ///
+  /// A build is narrowed to the test files near the goldens the commit
+  /// changed; when it lacks one of [goldens], it runs again on every file,
+  /// since a test elsewhere may draw it.
+  Future<void> build(String commit, {Iterable<String> goldens});
 
   /// The tracked goldens matching [paths], package-relative.
   Future<List<String>> goldens(GoldenPaths paths);
@@ -85,7 +90,10 @@ final class FallbackSession extends GoldensSession {
   Future<BranchChange?> branchChange(String path) async => null;
 
   @override
-  Future<void> build(String commit) async {}
+  Future<void> build(
+    String commit, {
+    Iterable<String> goldens = const [],
+  }) async {}
 
   @override
   Future<List<String>> goldens(GoldenPaths paths) async => const [];
@@ -140,6 +148,7 @@ final class ActiveSession extends GoldensSession {
   final Set<String> dirty;
 
   final _fills = <String, Future<void>>{};
+  final _fullFills = <String, Future<void>>{};
 
   // The package's folder in the cache, apart from baselines built with
   // other setup steps or test markers.
@@ -183,7 +192,7 @@ final class ActiveSession extends GoldensSession {
       return const CommittedBaseline(GoldenFallback.uncommitted);
     }
     try {
-      await build(commit);
+      await build(commit, goldens: [inPackage]);
     } on CheckoutUnavailable catch (unavailable) {
       return CommittedBaseline(CheckoutFailed(unavailable));
     }
@@ -275,7 +284,7 @@ final class ActiveSession extends GoldensSession {
     final inPackage = repo.location.packagePath(relative);
     if (inPackage == null) return null;
     try {
-      await build(commit);
+      await build(commit, goldens: [inPackage]);
       return await store.at(commit, _unit).baseline(inPackage)?.readAsBytes();
     } on Object {
       return null;
@@ -283,9 +292,29 @@ final class ActiveSession extends GoldensSession {
   }
 
   @override
-  Future<void> build(String commit) => _fills[commit] ??= store
+  Future<void> build(
+    String commit, {
+    Iterable<String> goldens = const [],
+  }) async {
+    await (_fills[commit] ??= store
+        .at(commit, _unit)
+        .fill((into) => builder.build(commit, into)));
+    final marker = store.at(commit, _unit).marker;
+    if (marker != null &&
+        marker.narrowed &&
+        !goldens.every(marker.files.contains)) {
+      await _buildFully(commit);
+    }
+  }
+
+  // Builds [commit] again on every test file, once, replacing a narrowed
+  // build of it.
+  Future<void> _buildFully(String commit) => _fullFills[commit] ??= store
       .at(commit, _unit)
-      .fill((into) => builder.build(commit, into));
+      .fill(
+        (into) => builder.build(commit, into, narrow: false),
+        replacingNarrowed: true,
+      );
 
   @override
   Future<List<String>> goldens(GoldenPaths paths) async => [

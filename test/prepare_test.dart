@@ -58,6 +58,42 @@ void main() {
     },
   );
 
+  test('a narrowed build that lacks a golden prepare needs is built again '
+      'in full, and every baseline is in place', () async {
+    File('${repo.dir}/test/a_test.dart').deleteSync();
+    repo
+      ..write('test/widgets/w_test.dart', '// matchesGoldenFile\n')
+      ..write('test/other/o_test.dart', '// matchesGoldenFile\n')
+      ..write('test/widgets/goldens/w.png', 'committed w')
+      ..write('goldens/outside.png', 'committed outside');
+    await repo.commit('two folders of tests');
+    repo
+      ..write('test/widgets/goldens/w.png', 'w, redrawn')
+      ..write('goldens/outside.png', 'outside, redrawn');
+    await repo.commit('w and outside change');
+    final flutter = FakeFlutter(
+      rendersOf: {
+        // The first commit's own test, which drew a and b there.
+        'test/a_test.dart': ['test/goldens/a.png', 'test/goldens/b.png'],
+        'test/widgets/w_test.dart': ['test/widgets/goldens/w.png'],
+        'test/other/o_test.dart': ['goldens/outside.png'],
+      },
+    );
+
+    final (code, out, err) = await run(flutter);
+
+    expect(code, 0, reason: '$out\n$err');
+    expect(out, contains('4 goldens: every baseline is in place.'));
+    // The latest commit, narrowed to w_test, then again on every file for
+    // the golden no file beside it draws; then the first commit, whose only
+    // test file is a_test.
+    expect(flutter.testRuns.map((run) => run.args.skip(2).join(' ')), [
+      'test/widgets/w_test.dart',
+      'test/other/o_test.dart test/widgets/w_test.dart',
+      'test/a_test.dart',
+    ]);
+  });
+
   test('--goldens given more than once: an include, and excludes that leave '
       'out goldens no build writes', () async {
     repo

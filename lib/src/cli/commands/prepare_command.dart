@@ -104,7 +104,7 @@ final class PrepareCommand extends GoldensCommand {
       );
       final started = DateTime.now();
       try {
-        await goldens.build(commit);
+        await goldens.build(commit, goldens: paths);
         final seconds = DateTime.now().difference(started).inSeconds;
         out.writeln('  built in ${seconds}s');
       } on BuildFailure catch (failure) {

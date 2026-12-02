@@ -164,12 +164,24 @@ final class CommitBaselines {
   ///
   /// A build that failed while this one waited is not run again: its record
   /// is newer than the wait, so its error is rethrown as [BuildFailure].
-  Future<void> fill(Future<Built> Function(Directory into) build) async {
-    if (isComplete) return;
+  ///
+  /// With [replacingNarrowed], a folder a narrowed build finished
+  /// ([CompletionMarker.narrowed]) counts as not there, and is replaced the
+  /// same way: [build] is then the full build, asked for because a golden of
+  /// the commit was not among what the narrowed one wrote.
+  Future<void> fill(
+    Future<Built> Function(Directory into) build, {
+    bool replacingNarrowed = false,
+  }) async {
+    bool done() => switch (marker) {
+      null => false,
+      final marker => !(replacingNarrowed && marker.narrowed),
+    };
+    if (done()) return;
     commitDir.createSync(recursive: true);
     final waitedFrom = DateTime.now();
     await ExclusiveLock(_lockFile).hold(() async {
-      if (isComplete) return;
+      if (done()) return;
       if (_failureSince(waitedFrom) case final failure?) throw failure;
       _sweep();
       final temp = Directory(
@@ -191,8 +203,9 @@ final class CommitBaselines {
           command: built.command,
           files: built.files.toSet(),
           builtAt: DateTime.now(),
+          narrowed: built.narrowed,
         ).writeTo(temp);
-        _moveIntoPlace(temp);
+        _moveIntoPlace(temp, done);
         if (failureRecord.existsSync()) failureRecord.deleteSync();
       } finally {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
@@ -219,16 +232,17 @@ final class CommitBaselines {
   }
 
   // Where the lock does not hold, another process may have finished first;
-  // its folder is as good as this one and stays. A folder without a marker
-  // is a build that stopped half way; it goes, so the rename can take its
-  // name.
-  void _moveIntoPlace(Directory temp) {
-    if (isComplete) return;
+  // its folder is as good as this one and stays, as [done] says. A folder
+  // without a marker is a build that stopped half way, and a narrowed one
+  // that this build replaces is not [done]; either goes, so the rename can
+  // take its name.
+  void _moveIntoPlace(Directory temp, bool Function() done) {
+    if (done()) return;
     if (dir.existsSync()) dir.deleteSync(recursive: true);
     try {
       temp.renameSync(dir.path);
     } on FileSystemException {
-      if (!isComplete) rethrow;
+      if (!done()) rethrow;
     }
   }
 

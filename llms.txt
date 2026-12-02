@@ -24,7 +24,7 @@ It is NOT the right tool when:
 
 ## Adding it to a project
 
-1. `dev_dependencies: portable_goldens: ^0.4.0`
+1. `dev_dependencies: portable_goldens: ^0.5.0`
 2. Create `test/flutter_test_config.dart`:
 
    ```dart
@@ -141,6 +141,11 @@ own run is exempt).
   (`root@<16 hex>`). A configuration that cannot be read throws `SetupConfigError`, which fails
   every golden and `prepare`, `report` and `verify`. `golden_test_markers:` and
   `extra_test_runs:` are read the same way and hashed into the same name.
+- A build runs only the marked test files whose folder is the folder of a png under `test/` the
+  commit added or modified, or a parent of it (`GitRepo.changedIn`, `-c` for merges). If a png
+  of the commit is left unwritten, it runs every file in the same build. A narrowed build's
+  `.complete` is format 3 (full: 2); a golden needed from it that it lacks rebuilds the commit in
+  full (`CommitBaselines.fill(replacingNarrowed: true)`).
 - A build deletes the pngs under the commit's `test/` before its tests, so every golden is
   written whatever the comparator keeps. A test that reads a png under `test/` as input fails
   there: keep such inputs elsewhere, in `assets/` say.

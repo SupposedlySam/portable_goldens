@@ -155,6 +155,65 @@ void main() {
     }, skip: noGitLfs);
   });
 
+  group('changedIn', () {
+    test('lists what a commit added or modified, deletions left out, and '
+        'all of a root commit', () async {
+      final root = await repo.git(['rev-list', '--max-parents=0', 'HEAD']);
+      expect(await git.changedIn(root), containsAll(['test/goldens/a.png']));
+      repo
+        ..write('test/goldens/b.png', 'b, again')
+        ..write('test/goldens/with space é.png', 'new');
+      File('${repo.dir}/test/goldens/a.png').deleteSync();
+      final commit = await repo.commit('b changes, a goes');
+      expect(await git.changedIn(commit), [
+        'test/goldens/b.png',
+        'test/goldens/with space é.png',
+      ]);
+    });
+
+    test('names a merge only for the paths it differs in from every parent, '
+        'as lastCommitOf does', () async {
+      await repo.git(['checkout', '--quiet', '-b', 'side']);
+      repo.write('test/goldens/a.png', 'a on the side');
+      final side = await repo.commit('side changes a');
+      await repo.git(['checkout', '--quiet', 'main']);
+      repo.write('test/goldens/b.png', 'b on main');
+      await repo.commit('main changes b');
+      await repo.git(['merge', '--quiet', '--no-edit', 'side']);
+      final clean = await repo.git(['rev-parse', 'HEAD']);
+
+      expect(await git.changedIn(clean), isEmpty);
+      expect(await git.lastCommitOf('test/goldens/a.png'), side);
+
+      // A merge that resolves a conflict with bytes neither side had.
+      // From before main changed b, so both sides change it: a conflict.
+      await repo.git(['checkout', '--quiet', '-b', 'other', '$clean~2']);
+      repo.write('test/goldens/b.png', 'b on other');
+      await repo.commit('other changes b');
+      await repo.git(['checkout', '--quiet', 'main']);
+      await Process.run(
+        'git',
+        ['merge', '--quiet', 'other'],
+        workingDirectory: repo.dir,
+        environment: testGitEnvironment,
+      );
+      repo.write('test/goldens/b.png', 'b, resolved');
+      final evil = await repo.commit('resolve b');
+      expect(
+        (await repo.git(['rev-list', '--parents', '-1', evil])).split(' '),
+        hasLength(3),
+        reason: 'the resolution is a merge commit',
+      );
+
+      expect(await git.changedIn(evil), ['test/goldens/b.png']);
+      expect(await git.lastCommitOf('test/goldens/b.png'), evil);
+    });
+
+    test('is null for a commit git does not have', () async {
+      expect(await git.changedIn('0' * 40), isNull);
+    });
+  });
+
   group('LfsPointer.parse', () {
     test('reads either URL the spec has had', () {
       expect(LfsPointer.parse(utf8.encode(pointer)), isNotNull);

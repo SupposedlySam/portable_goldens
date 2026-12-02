@@ -1,13 +1,19 @@
 /// What a build wrote, and the command that wrote it.
 final class Built {
-  /// [files] (package-relative) were written by [command].
-  const new(this.files, this.command);
+  /// [files] (package-relative) were written by [command], which ran only
+  /// some of the golden test files when [narrowed].
+  const new(this.files, this.command, {this.narrowed = false});
 
   /// The package-relative paths of the images.
   final List<String> files;
 
   /// The command, as it could be pasted into a shell.
   final String command;
+
+  /// Whether the build ran only the test files near the goldens its commit
+  /// changed: [files] then holds those, and may lack another golden of the
+  /// commit that a test elsewhere draws.
+  final bool narrowed;
 }
 
 /// A baseline build that did not finish: always a loud test failure.

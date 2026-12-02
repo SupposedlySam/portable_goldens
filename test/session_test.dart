@@ -1047,4 +1047,172 @@ void main() {
       expect(flutter.sequence, isEmpty);
     });
   });
+
+  group("a build narrowed to the commit's goldens", () {
+    // Two folders of tests, each drawing beside itself, and `o_test` also
+    // drawing into `widgets/goldens` and the package's own `goldens/`: the
+    // two places a folder guess misses.
+    const drawn = {
+      'test/widgets/w_test.dart': ['test/widgets/goldens/w.png'],
+      'test/other/o_test.dart': [
+        'test/other/goldens/o.png',
+        'test/widgets/goldens/x.png',
+        'goldens/outside.png',
+      ],
+    };
+    late String layout;
+
+    setUp(() async {
+      File('${repo.dir}/test/a_test.dart').deleteSync();
+      File('${repo.dir}/test/goldens/a.png').deleteSync();
+      File('${repo.dir}/test/goldens/b.png').deleteSync();
+      repo
+        ..write('test/widgets/w_test.dart', '// matchesGoldenFile\n')
+        ..write('test/other/o_test.dart', '// matchesGoldenFile\n')
+        ..write('test/widgets/goldens/w.png', 'committed w')
+        ..write('test/widgets/goldens/x.png', 'committed x')
+        ..write('test/other/goldens/o.png', 'committed o')
+        ..write('goldens/outside.png', 'committed outside');
+      layout = await repo.commit('two folders of tests');
+    });
+
+    CommitBaselines baselinesOf(String commit) =>
+        BaselineStore.open(cache.path, fakeKey()).at(commit, 'root');
+
+    List<List<String>> testFilesRun(FakeFlutter flutter) => [
+      for (final run in flutter.testRuns) run.args.skip(2).toList(),
+    ];
+
+    test('a commit that changed one golden runs only the test file beside '
+        'it, and says so in its marker', () async {
+      repo.write('test/widgets/goldens/w.png', 'w, redrawn');
+      final commit = await repo.commit('w changes');
+      final flutter = FakeFlutter(rendersOf: drawn);
+
+      final baseline = await session(flutter)
+          .baselineFor('test/widgets/goldens/w.png');
+
+      expect(testFilesRun(flutter), [
+        ['test/widgets/w_test.dart'],
+      ]);
+      expect(
+        (baseline as MachineBaseline).file.readAsStringSync(),
+        'rendered test/widgets/goldens/w.png at $commit',
+      );
+      final marker = baselinesOf(commit).marker!;
+      expect(marker.narrowed, isTrue);
+      expect(marker.files, {'test/widgets/goldens/w.png'});
+      expect(marker.command, endsWith('test/widgets/w_test.dart'));
+    });
+
+    test('the positive control: a commit with goldens in both folders runs '
+        'every file, as a full build', () async {
+      final flutter = FakeFlutter(rendersOf: drawn);
+
+      await session(flutter).baselineFor('test/other/goldens/o.png');
+
+      expect(testFilesRun(flutter), [
+        ['test/other/o_test.dart', 'test/widgets/w_test.dart'],
+      ]);
+      expect(baselinesOf(layout).marker!.narrowed, isFalse);
+    });
+
+    test('a golden the files beside it did not draw: every file runs, in the '
+        'same build, and the build is full', () async {
+      repo.write('test/widgets/goldens/x.png', 'x, redrawn');
+      final commit = await repo.commit('x changes');
+      final flutter = FakeFlutter(rendersOf: drawn);
+
+      final baseline = await session(flutter)
+          .baselineFor('test/widgets/goldens/x.png');
+
+      expect(testFilesRun(flutter), [
+        ['test/widgets/w_test.dart'],
+        ['test/other/o_test.dart', 'test/widgets/w_test.dart'],
+      ]);
+      expect(baseline, isA<MachineBaseline>());
+      final marker = baselinesOf(commit).marker!;
+      expect(marker.narrowed, isFalse);
+      // The command says what ran: both runs, the slate cleaned before each.
+      expect(
+        marker.command,
+        allOf(
+          contains('test/widgets/w_test.dart && '),
+          endsWith('test/other/o_test.dart test/widgets/w_test.dart'),
+        ),
+      );
+    });
+
+    test('a golden outside test/ that a narrowed build lacks: the commit is '
+        'built again in full, once, before the golden is missing', () async {
+      repo
+        ..write('test/widgets/goldens/w.png', 'w, redrawn')
+        ..write('goldens/outside.png', 'outside, redrawn');
+      final commit = await repo.commit('w and outside change');
+      final flutter = FakeFlutter(rendersOf: drawn);
+      final goldens = session(flutter);
+
+      await goldens.baselineFor('test/widgets/goldens/w.png');
+      expect(baselinesOf(commit).marker!.narrowed, isTrue);
+      final outside = await goldens.baselineFor('goldens/outside.png');
+
+      expect(testFilesRun(flutter), [
+        ['test/widgets/w_test.dart'],
+        ['test/other/o_test.dart', 'test/widgets/w_test.dart'],
+      ]);
+      expect(
+        (outside as MachineBaseline).file.readAsStringSync(),
+        'rendered goldens/outside.png at $commit',
+      );
+      expect(baselinesOf(commit).marker!.narrowed, isFalse);
+      // Full now: the next process reuses it for either golden.
+      final next = FakeFlutter(rendersOf: drawn);
+      await session(next).baselineFor('goldens/outside.png');
+      await session(next).baselineFor('test/widgets/goldens/w.png');
+      expect(next.testRuns, isEmpty);
+    });
+
+    test('a build asked for goldens a narrowed build lacks, as prepare asks, '
+        'runs again in full; asked for none it lacks, it does not', () async {
+      repo
+        ..write('test/widgets/goldens/w.png', 'w, redrawn')
+        ..write('goldens/outside.png', 'outside, redrawn');
+      final commit = await repo.commit('w and outside change');
+      final flutter = FakeFlutter(rendersOf: drawn);
+      final goldens = session(flutter);
+
+      await goldens.build(commit, goldens: ['test/widgets/goldens/w.png']);
+      expect(flutter.testRuns, hasLength(1));
+      await goldens.build(commit, goldens: ['goldens/outside.png']);
+
+      expect(flutter.testRuns, hasLength(2));
+      expect(
+        baselinesOf(commit).marker!.files,
+        contains('goldens/outside.png'),
+      );
+    });
+
+    test('a golden no test draws: still a build failure, after the full run, '
+        'naming the full command', () async {
+      repo
+        ..write('test/widgets/goldens/w.png', 'w, redrawn')
+        ..write('goldens/nobody.png', 'drawn by no test');
+      await repo.commit('w and an orphan change');
+      final flutter = FakeFlutter(rendersOf: drawn);
+
+      await expectLater(
+        session(flutter).baselineFor('goldens/nobody.png'),
+        throwsA(
+          isA<BuildFailure>()
+              .having((f) => f.message, 'message', contains('did not write'))
+              .having(
+                (f) => f.command,
+                'command',
+                endsWith('test/other/o_test.dart test/widgets/w_test.dart'),
+              ),
+        ),
+      );
+      expect(flutter.testRuns, hasLength(2));
+    });
+  });
 }

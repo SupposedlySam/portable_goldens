@@ -86,8 +86,12 @@ final class MachineGoldens {
   Future<BranchChange?> branchChange(String path) =>
       _session.then((s) => s.branchChange(path));
 
-  /// Builds [commit]'s baselines, once.
-  Future<void> build(String commit) => _session.then((s) => s.build(commit));
+  /// Builds [commit]'s baselines, once, with [goldens] (package-relative)
+  /// among them if the commit's tests draw them: a build narrowed to the
+  /// test files near the commit's changed goldens runs again on every file
+  /// when it lacks one.
+  Future<void> build(String commit, {Iterable<String> goldens = const []}) =>
+      _session.then((s) => s.build(commit, goldens: goldens));
 
   /// The tracked goldens matching [paths].
   Future<List<String>> goldens(GoldenPaths paths) =>
