@@ -6,6 +6,7 @@ import 'package:portable_goldens/baselines.dart';
 import 'package:portable_goldens/src/cli/command_context.dart';
 import 'package:portable_goldens/src/cli/command_runner.dart';
 import 'package:portable_goldens/src/cli/commands/verify_command.dart';
+import 'package:portable_goldens/src/git/sha.dart';
 
 import 'support/repo.dart';
 
@@ -324,6 +325,199 @@ void main() {
       'golden': 'test/goldens/a.png',
       'result': 'verified',
       'commit': await repo.git(['rev-parse', 'HEAD']),
+    });
+  });
+
+  group('restores', () {
+    // a.png: 'committed a' at the first commit, 'changed a' at the next,
+    // then 'committed a' again at the last: put back, not drawn again.
+    late String original;
+    late String restoredAt;
+
+    setUp(() async {
+      original = await repo.git(['rev-parse', 'HEAD']);
+      repo.write('test/goldens/a.png', 'changed a');
+      await repo.commit('change a');
+      repo.write('test/goldens/a.png', 'committed a');
+      restoredAt = await repo.commit('put a back');
+    });
+
+    // Draws a.png at [restoredAt] as [drawn] there, and as committed
+    // everywhere else; records each commit drawn in [drawnAt].
+    FakeFlutter drawing(String drawn, {Set<String>? drawnAt}) => FakeFlutter(
+      draw: (golden, commit) {
+        drawnAt?.add(commit);
+        return golden.endsWith('a.png') && commit == restoredAt
+            ? drawn.codeUnits
+            : drawsWhatIsCommitted(golden, commit);
+      },
+    );
+
+    test('--restored: a restore its commit draws as the original did is '
+        'verified, without a pixel compare; the rest are counted, not '
+        'listed', () async {
+      final pixels = FakePixels();
+      final drawnAt = <String>{};
+
+      final (code, out, err) = await verify(
+        ['--all', '--restored'],
+        flutter: drawing('committed a', drawnAt: drawnAt),
+        pixels: pixels,
+      );
+
+      expect(code, 0, reason: err);
+      expect(
+        out,
+        contains('Checking the restores among 2 goldens tracked, on machine '),
+      );
+      expect(
+        out,
+        contains(
+          '  verified      test/goldens/a.png: ${shortSha(restoredAt)} '
+          "put back ${shortSha(original)}'s png, and draws what it "
+          'drew\n',
+        ),
+      );
+      expect(out, isNot(contains('b.png')));
+      expect(out, contains('\n1 verified, 1 not a restore.\n'));
+      expect(out, contains('means the same on every machine'));
+      expect(pixels.asked, isEmpty);
+      // The restore's two commits were rendered, and only those.
+      expect(drawnAt, {original, restoredAt});
+    });
+
+    test('--restored: a restore its commit draws otherwise is a stale '
+        'restore, with both renders and the diff, and fails', () async {
+      final pixels = FakePixels();
+
+      final (code, out, err) = await verify(
+        ['--all', '--restored'],
+        flutter: drawing('drawn anew'),
+        pixels: pixels,
+      );
+
+      expect(code, 1, reason: err);
+      final dir = mismatchDir('test/goldens/a.png');
+      expect(
+        out,
+        contains(
+          '  STALE RESTORE test/goldens/a.png (${shortSha(restoredAt)}): '
+          'Pixel test failed, 1.00%, 4px diff detected.\n'
+          '    original    $dir/original.png\n'
+          '    rendered    $dir/rendered.png\n'
+          '    diff        $dir/isolatedDiff.png\n',
+        ),
+      );
+      expect(out, contains("put back ${shortSha(original)}'s png"));
+      expect(out, contains('\n1 stale restore, 1 not a restore.\n'));
+      expect(pixels.asked, hasLength(1));
+      expect(pixels.asked.single.committed, 'committed a');
+      expect(pixels.asked.single.rendered, 'drawn anew');
+    });
+
+    test('--restored: equal pixels in different bytes are verified', () async {
+      final (code, out, err) = await verify(
+        ['--all', '--restored'],
+        flutter: drawing('re-encoded a'),
+        pixels: FakePixels(verdict: (_) => const PixelVerdict.same()),
+      );
+
+      expect(code, 0, reason: err);
+      expect(out, contains('\n1 verified, 1 not a restore.\n'));
+    });
+
+    test('--restored: a restore that does not build is unbuilt, a failure; '
+        'a golden that is not a restore is not built at all', () async {
+      final flutter = FakeFlutter(testExitCode: 1);
+
+      final (code, out, _) = await verify([
+        '--all',
+        '--restored',
+      ], flutter: flutter);
+
+      expect(code, 1);
+      expect(out, contains('  UNBUILT       test/goldens/a.png\n'));
+      expect(out, contains('\n1 unbuilt, 1 not a restore.\n'));
+      expect(flutter.testRuns, isNotEmpty);
+    });
+
+    test('--restored with no restore passes, and says how many it looked '
+        'at', () async {
+      repo.write('test/goldens/a.png', 'drawn a third way');
+      await repo.commit('draw a again');
+      final flutter = FakeFlutter();
+
+      final (code, out, err) = await verify([
+        '--all',
+        '--restored',
+      ], flutter: flutter);
+
+      expect(code, 0, reason: err);
+      expect(out, contains('\n2 not a restore.\n'));
+      expect(flutter.testRuns, isEmpty);
+    });
+
+    test('--restored --json records the mode, and each restore with both '
+        'commits', () async {
+      final (code, out, err) = await verify([
+        '--all',
+        '--restored',
+        '--json',
+      ], flutter: drawing('committed a'));
+
+      expect(code, 0, reason: err);
+      final json = jsonDecode(out) as Map<String, Object?>;
+      expect(json['version'], 1);
+      expect(json['mode'], 'restored');
+      expect(json['passed'], isTrue);
+      expect(json['checks'], [
+        {
+          'golden': 'test/goldens/a.png',
+          'result': 'restoreVerified',
+          'commit': restoredAt,
+          'restoredFrom': original,
+        },
+        {'golden': 'test/goldens/b.png', 'result': 'notARestore'},
+      ]);
+    });
+
+    test('plain verify names a mismatching restore a stale one, with the '
+        'commit it put back', () async {
+      final (code, out, err) = await verify([
+        '--all',
+        '--json',
+      ], flutter: drawing('drawn anew'));
+
+      expect(code, 1, reason: err);
+      final json = jsonDecode(out) as Map<String, Object?>;
+      expect(json['mode'], 'committed');
+      final a = (json['checks']! as List<Object?>).first! as Map;
+      expect(a['result'], 'mismatch');
+      expect(a['commit'], restoredAt);
+      expect(a['restoredFrom'], original);
+
+      final (_, text, _) = await verify([
+        '--all',
+      ], flutter: drawing('drawn anew'));
+      expect(
+        text,
+        contains(
+          '    ${shortSha(restoredAt)} put back the png of '
+          '${shortSha(original)}, and its code draws something '
+          'else: a stale restore.',
+        ),
+      );
+      expect(text, isNot(contains('committed before its code')));
+    });
+
+    test('plain verify leaves restoredFrom out of a mismatch that is not a '
+        'restore', () async {
+      final (_, out, _) = await verify(['--all', '--json']);
+
+      final json = jsonDecode(out) as Map<String, Object?>;
+      final b = (json['checks']! as List<Object?>).last! as Map;
+      expect(b['result'], 'mismatch');
+      expect(b.containsKey('restoredFrom'), isFalse);
     });
   });
 }

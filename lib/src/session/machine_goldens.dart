@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:portable_goldens/src/build/baseline_builder.dart';
 import 'package:portable_goldens/src/build/build_config.dart';
+import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
 import 'package:portable_goldens/src/git/golden_paths.dart';
+import 'package:portable_goldens/src/git/restore.dart';
 import 'package:portable_goldens/src/machine/flutter_sdk.dart';
 import 'package:portable_goldens/src/machine/machine_key.dart';
 import 'package:portable_goldens/src/process/process_runner.dart';
@@ -108,6 +110,22 @@ final class MachineGoldens {
   /// merge-base with the default branch, sorted.
   Future<List<String>> changedByBranch(GoldenPaths paths) =>
       _session.then((s) => s.changedByBranch(paths));
+
+  /// How the png at [path] (absolute, or relative to the package) as HEAD
+  /// has it puts back the bytes an older commit introduced, or null when it
+  /// does not, or machine baselines are not used.
+  Future<Restore?> restoreOf(String path) =>
+      _session.then((s) => s.restoreOf(path));
+
+  /// This machine's render of the golden at [path] (absolute, or relative
+  /// to the package) at [commit], built when missing; null when machine
+  /// baselines are not used, or the golden is not in the package.
+  ///
+  /// Throws [BuildFailure] when the build failed, or ran and did not render
+  /// this golden, and [CheckoutUnavailable] when [commit] cannot be checked
+  /// out.
+  Future<File?> renderOf(String commit, String path) =>
+      _session.then((s) => s.renderOf(commit, path));
 
   /// The commit this branch is measured from, or null when machine
   /// baselines are not used.

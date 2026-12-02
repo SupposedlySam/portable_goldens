@@ -1,3 +1,24 @@
+## 0.6.0
+
+`verify --restored` checks, on any machine, that a png put back to older bytes is still what its
+code draws. ([#3](https://github.com/SupposedlySam/portable_goldens/issues/3))
+
+- A png restored to the bytes an older commit introduced (`git checkout <old> -- x.png`) makes the
+  restoring commit its baseline, and every machine passes it whatever the png shows; plain
+  `verify` noticed only on the machine that rendered it. `--restored` finds restores from git
+  alone, renders the restoring commit and the oldest commit with those bytes on this machine, and
+  compares the two renders: equal is verified (a true revert), different is a STALE RESTORE,
+  which means the same on every machine. Other goldens are counted as not a restore, and not
+  built. See [Restores](README.md#restores).
+- Plain `verify` names a MISMATCH whose png is a restore a stale restore, with the commit it put
+  back (`restoredFrom` in `--json`), instead of suggesting the png was committed before its code.
+- `verify --json` writes `mode`: `committed`, or `restored` with `--restored`, whose checks carry
+  the new results `restoreVerified`, `staleRestore` and `notARestore`. The version stays 1:
+  plain `verify` writes no new result, and `--restored` output is new.
+- New in the `baselines.dart` API, all additive: `GitRepo.historyOf`, `Restore`, `BlobChange`,
+  `MachineGoldens.restoreOf` and `renderOf`, `GoldenVerifier.verify`'s `restored:`, and the
+  checks `RestoreVerified`, `StaleRestore` and `NotARestore`; `Mismatch.restoredFrom`.
+
 ## 0.5.0
 
 A baseline build runs only the test files near the goldens its commit changed.

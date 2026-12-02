@@ -14,6 +14,7 @@ export 'src/git/committed_file.dart'
 export 'src/git/git_repo.dart' show GitRepo;
 export 'src/git/golden_paths.dart' show GoldenPaths, defaultGoldens;
 export 'src/git/package_location.dart' show PackageLocation, Pathspecs;
+export 'src/git/restore.dart' show BlobChange, Restore;
 export 'src/machine/flutter_sdk.dart' show FlutterSdk;
 export 'src/machine/machine_key.dart' show MachineKey;
 export 'src/process/process_runner.dart' show ProcessRunner;
@@ -40,7 +41,16 @@ export 'src/store/commit_baselines.dart' show CommitBaselines;
 export 'src/verify/flutter_pixel_comparer.dart'
     show FlutterPixelComparer, verifyManifestVariable;
 export 'src/verify/golden_check.dart'
-    show GoldenCheck, Mismatch, Unbuilt, Uncommitted, Unverifiable, Verified;
+    show
+        GoldenCheck,
+        Mismatch,
+        NotARestore,
+        RestoreVerified,
+        StaleRestore,
+        Unbuilt,
+        Uncommitted,
+        Unverifiable,
+        Verified;
 export 'src/verify/golden_verifier.dart' show GoldenVerifier;
 export 'src/verify/pixel_comparer.dart'
     show ImagePair, PixelCompareFailure, PixelComparer, PixelVerdict;

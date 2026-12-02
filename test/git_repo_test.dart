@@ -246,6 +246,78 @@ void main() {
     });
   });
 
+  group('historyOf', () {
+    Future<String> blob(String commit, String path) =>
+        repo.git(['rev-parse', '$commit:$path']);
+
+    test('lists each commit that changed a path, newest first, with the blob '
+        'it left; null for a deletion', () async {
+      const a = 'test/goldens/a.png';
+      final first = await repo.git(['rev-parse', 'HEAD']);
+      repo.write(a, 'a, changed');
+      final changed = await repo.commit('change a');
+      repo.write('test/goldens/b.png', 'only b');
+      await repo.commit('change only b');
+      File('${repo.dir}/$a').deleteSync();
+      final deleted = await repo.commit('delete a');
+      repo.write(a, 'committed a');
+      final back = await repo.commit('put a back');
+
+      expect(await git.historyOf(a), [
+        (commit: back, blob: await blob(back, a)),
+        (commit: deleted, blob: null),
+        (commit: changed, blob: await blob(changed, a)),
+        (commit: first, blob: await blob(first, a)),
+      ]);
+      expect(await blob(back, a), await blob(first, a));
+      expect((await git.historyOf(a))!.first.commit, await git.lastCommitOf(a));
+    });
+
+    test(
+      'lists a merge that resolved a path to bytes neither side had, with '
+      'the resolution, and skips a clean merge as lastCommitOf does',
+      () async {
+        const b = 'test/goldens/b.png';
+        await repo.git(['checkout', '--quiet', '-b', 'other']);
+        repo.write(b, 'b on other');
+        final other = await repo.commit('other changes b');
+        await repo.git(['checkout', '--quiet', 'main']);
+        repo.write(b, 'b on main');
+        final main = await repo.commit('main changes b');
+        await Process.run(
+          'git',
+          ['merge', '--quiet', 'other'],
+          workingDirectory: repo.dir,
+          environment: testGitEnvironment,
+        );
+        repo.write(b, 'b, resolved');
+        final resolved = await repo.commit('resolve b');
+
+        final history = (await git.historyOf(b))!;
+        expect(history.first, (
+          commit: resolved,
+          blob: await blob(resolved, b),
+        ));
+        expect(
+          history.map((change) => change.commit),
+          containsAll([main, other]),
+        );
+        expect(history.first.commit, await git.lastCommitOf(b));
+
+        await repo.git(['checkout', '--quiet', '-b', 'side']);
+        repo.write('test/goldens/a.png', 'a on the side');
+        await repo.commit('side changes a');
+        await repo.git(['checkout', '--quiet', 'main']);
+        await repo.git(['merge', '--quiet', '--no-edit', 'side']);
+        expect((await git.historyOf(b))!.first.commit, resolved);
+      },
+    );
+
+    test('is empty for a path no commit has', () async {
+      expect(await git.historyOf('test/goldens/none.png'), isEmpty);
+    });
+  });
+
   group('LfsPointer.parse', () {
     test('reads either URL the spec has had', () {
       expect(LfsPointer.parse(utf8.encode(pointer)), isNotNull);

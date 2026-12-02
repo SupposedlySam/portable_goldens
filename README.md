@@ -68,7 +68,7 @@ What follows from that:
 
 ```yaml
 dev_dependencies:
-  portable_goldens: ^0.5.0
+  portable_goldens: ^0.6.0
 ```
 
 ```dart
@@ -191,6 +191,7 @@ dart run portable_goldens:prepare   # optional: build every missing baseline now
 flutter test                       # compare
 dart run portable_goldens:report    # what failed, and what this branch changed
 dart run portable_goldens:verify    # before pushing: can each commit draw its own png?
+dart run portable_goldens:verify --restored  # in CI too: is each png put back still drawn?
 dart run portable_goldens:prune     # now and then: remove the baselines nobody needs
 ```
 
@@ -213,6 +214,10 @@ on this machine. A png committed before its last code change, or with only part 
 (`git add -p`, a rebase that split a commit), is a picture no commit can draw, and nothing else
 notices: every machine compares the golden with its commit's render, not with the png. Run it on
 the machine that rendered the pngs, since anywhere else every png differs by the machine too.
+
+**A png put back.** A commit that restores a png to older bytes (`git checkout <old> -- x.png`)
+becomes that golden's baseline, so every machine passes it whatever the png shows. `verify
+--restored` checks those on any machine, CI included: see [Restores](#restores).
 
 **After an OS or Flutter update.** The first run rebuilds the baselines it needs, one test run per
 commit. Run `prepare` once to pay that up front. The old key's baselines stay until `prune`
@@ -281,12 +286,46 @@ working tree is checked as HEAD has it. Each golden is one of:
   the committed png is a Git LFS pointer, say);
 - **uncommitted**: a new png with no commit yet, which is not a failure.
 
+A MISMATCH whose png puts back an older commit's bytes says so, and names that commit: a stale
+restore (see below), not a png committed before its code.
+
 It exits 1 on anything but verified or uncommitted: a check that did not run is not a pass. It
 also exits 1, without checking, where machine baselines do not apply (a shallow clone, no git).
 The pixel compare needs a Flutter test binding, so it runs as one generated `flutter test` in
 `.dart_tool/portable_goldens/verify/`, for every png whose bytes differ from its render. With
-`--json` it writes `{"schema": "portable_goldens.verify", "version": 1, "machine", "passed",
-"checks": [{"golden", "result", ...}]}`, for tools.
+`--json` it writes `{"schema": "portable_goldens.verify", "version": 1, "machine", "mode",
+"passed", "checks": [{"golden", "result", ...}]}`, for tools; `mode` is `committed`, or
+`restored` with `--restored`.
+
+#### Restores
+
+A png is a *restore* when its bytes at the commit that last changed it, R, are the bytes an older
+commit, O, introduced, with other bytes in between: `git checkout <old> -- x.png`, or a revert. R
+is then the golden's baseline, and every machine compares the test with its own render of R,
+today's drawing, so the test passes whatever the png shows. Plain `verify` notices only on the
+machine that rendered the png.
+
+`verify --restored` asks what any machine can answer. Restores are found from git alone (`git
+log --raw` per golden); O is the oldest commit with those bytes, the only one whose code is known
+to have drawn them. For each restore it renders O and R here and compares the two renders, both
+this machine's, so the machine drops out:
+
+- **verified**: R draws what O drew. A true revert, code and picture both put back;
+- **STALE RESTORE**: R draws something else, so the png is stale on every machine. O's render, R's
+  render and the diff images are kept in `.dart_tool/portable_goldens/verify/mismatches/<golden>/`;
+- **UNBUILT** or **NOT CHECKED** when O or R does not build or check out here, a failure as above.
+
+Every other golden is not a restore: counted in the tally, not listed, not built. Nothing to
+check passes. In CI it needs the full history (`fetch-depth: 0` with `actions/checkout`), since a
+shallow clone falls back and `verify` refuses to run there.
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- run: dart run portable_goldens:verify --restored
+  working-directory: path/to/package
+```
 
 As a git pre-push hook, in `.git/hooks/pre-push`:
 
@@ -360,6 +399,9 @@ A baseline is named by a commit's sha, so what git does to commits is what the p
   again before committing; `git add -p`; a rebase that splits a commit. No commit draws that png,
   and the tests pass on every machine all the same, because they compare with the commit's
   render. `verify` catches it, on the machine that rendered the png. Run it before pushing.
+- **A png put back to older bytes while the code moved on.** The restoring commit becomes the
+  baseline, and draws today's picture, so every machine passes. `verify --restored` catches it
+  on any machine, by rendering the commit that put the png back and the one that first drew it.
 - **Inputs the commit does not track.** A build's checkout has only what the commit has, so an
   untracked asset or font is missing there: the build fails with its output, or draws without
   it. Commit what the goldens need. Generated code that is ignored is regenerated by
@@ -670,6 +712,8 @@ earlier run left, so a golden fixed or deleted since is not listed. A run is tol
   commit renders here, never the png it committed, so a png committed stale (re-rendered before a
   last code change, say) passes the tests on every machine. `verify` catches it, but only when run
   on the machine that rendered the png, and only if someone runs it: nothing runs it for you.
+  One case is checkable anywhere: a png put back to an older commit's bytes, which `verify
+  --restored` checks on any machine, CI included.
   `report` does not flag a render that differs from the committed png: on any machine but the one
   that rendered it, every golden differs from it, so the flag would be noise.
 - **The committed pngs drift from every machine but the last to render them.** That is by design

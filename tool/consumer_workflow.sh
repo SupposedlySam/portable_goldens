@@ -181,6 +181,37 @@ mv lib/dot.dart.orig lib/dot.dart
 step 'flutter test passes again'
 flutter test || fail 'flutter test after restoring the widget'
 
+step 'verify --restored: a revert, code and png together, is verified'
+sed -i.orig 's/0xFF2196F3/0xFFF44336/' lib/dot.dart && rm lib/dot.dart.orig
+flutter test --update-goldens > /dev/null || fail 'flutter test --update-goldens, red'
+git add -A
+git commit --quiet -m 'a red dot'
+git revert --no-edit HEAD > /dev/null
+dart run portable_goldens:verify --all --restored > "$work/revert.txt" 2>&1 ||
+  { cat "$work/revert.txt"; fail 'verify --restored failed a true revert'; }
+cat "$work/revert.txt"
+grep -q 'and draws what it drew' "$work/revert.txt" ||
+  fail 'verify --restored did not find the revert, so it checked nothing'
+
+step 'verify --restored: a png put back without its code is a stale restore'
+reverted="$(git rev-parse HEAD)"
+sed -i.orig 's/0xFF2196F3/0xFFF44336/' lib/dot.dart && rm lib/dot.dart.orig
+flutter test --update-goldens > /dev/null || fail 'flutter test --update-goldens, red again'
+git add -A
+git commit --quiet -m 'red again'
+git checkout "$reverted" -- test/goldens/dot.png
+git commit --quiet -m 'put the blue png back, and not the code'
+# The problem #3 names: the tests pass, since the baseline is this commit.
+flutter test > /dev/null 2>&1 || fail 'flutter test failed a restore; the premise moved'
+if dart run portable_goldens:verify --all --restored > "$work/stale.txt" 2>&1; then
+  cat "$work/stale.txt"
+  fail 'verify --restored passed a png put back without its code'
+fi
+cat "$work/stale.txt"
+grep -q 'STALE RESTORE test/goldens/dot.png' "$work/stale.txt" ||
+  fail 'verify --restored failed, but not as a stale restore'
+git reset --quiet --hard "$reverted"
+
 step 'prune --dry-run, then prune'
 dart run portable_goldens:prune --dry-run || fail 'prune --dry-run'
 dart run portable_goldens:prune || fail 'prune'

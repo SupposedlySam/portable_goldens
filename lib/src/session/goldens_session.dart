@@ -6,6 +6,7 @@ import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
 import 'package:portable_goldens/src/git/golden_paths.dart';
+import 'package:portable_goldens/src/git/restore.dart';
 import 'package:portable_goldens/src/git/sha.dart';
 import 'package:portable_goldens/src/session/branch_change.dart';
 import 'package:portable_goldens/src/session/fallback_reason.dart';
@@ -54,6 +55,19 @@ sealed class GoldensSession {
   /// The goldens matching [paths] this branch changed, relative to the
   /// package, sorted.
   Future<List<String>> changedByBranch(GoldenPaths paths);
+
+  /// How the png at [path] (absolute, or relative to the package) as HEAD
+  /// has it restores an older commit's bytes, or null when it does not.
+  Future<Restore?> restoreOf(String path);
+
+  /// This machine's render of the golden at [path] (absolute, or relative
+  /// to the package) at [commit], building it when it is missing; null when
+  /// machine baselines are not used, or the golden is not in the package.
+  ///
+  /// Throws [BuildFailure] when the build failed, or ran and did not render
+  /// this golden, and [CheckoutUnavailable] when [commit] cannot be checked
+  /// out.
+  Future<File?> renderOf(String commit, String path);
 
   /// The commit this branch is measured from, or null.
   String? get base;
@@ -104,6 +118,12 @@ final class FallbackSession extends GoldensSession {
 
   @override
   Future<List<String>> changedByBranch(GoldenPaths paths) async => const [];
+
+  @override
+  Future<Restore?> restoreOf(String path) async => null;
+
+  @override
+  Future<File?> renderOf(String commit, String path) async => null;
 
   @override
   String? get base => null;
@@ -192,14 +212,30 @@ final class ActiveSession extends GoldensSession {
       return const CommittedBaseline(GoldenFallback.uncommitted);
     }
     try {
-      await build(commit, goldens: [inPackage]);
+      return MachineBaseline(
+        await _render(commit, inPackage),
+        commit,
+        store.key.id,
+      );
     } on CheckoutUnavailable catch (unavailable) {
       return CommittedBaseline(CheckoutFailed(unavailable));
     }
+  }
+
+  @override
+  Future<File?> renderOf(String commit, String path) async {
+    final relative = repo.location.repoPathOf(path);
+    final inPackage = relative == null
+        ? null
+        : repo.location.packagePath(relative);
+    return inPackage == null ? null : await _render(commit, inPackage);
+  }
+
+  // This machine's render of [inPackage] at [commit], built when missing.
+  Future<File> _render(String commit, String inPackage) async {
+    await build(commit, goldens: [inPackage]);
     final baselines = store.at(commit, _unit);
-    if (baselines.baseline(inPackage) case final file?) {
-      return MachineBaseline(file, commit, store.key.id);
-    }
+    if (baselines.baseline(inPackage) case final file?) return file;
     throw BuildFailure(
       commit: commit,
       command: baselines.command ?? '(not recorded)',
@@ -284,8 +320,7 @@ final class ActiveSession extends GoldensSession {
     final inPackage = repo.location.packagePath(relative);
     if (inPackage == null) return null;
     try {
-      await build(commit, goldens: [inPackage]);
-      return await store.at(commit, _unit).baseline(inPackage)?.readAsBytes();
+      return await (await _render(commit, inPackage)).readAsBytes();
     } on Object {
       return null;
     }
@@ -337,4 +372,12 @@ final class ActiveSession extends GoldensSession {
     for (final path in await repo.workingFiles(repo.location.pathspecs(paths)))
       if (changed.contains(path)) ?repo.location.packagePath(path),
   ]..sort();
+
+  @override
+  Future<Restore?> restoreOf(String path) async {
+    final relative = repo.location.repoPathOf(path);
+    if (relative == null) return null;
+    final history = await repo.historyOf(relative);
+    return history == null ? null : Restore.inHistory(history);
+  }
 }

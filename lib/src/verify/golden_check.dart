@@ -1,7 +1,9 @@
+import 'package:portable_goldens/src/git/restore.dart';
 import 'package:portable_goldens/src/store/build_failure.dart';
 
 /// What `verify` found for one committed golden: whether its png is what
-/// its own commit draws on this machine.
+/// its own commit draws on this machine, or with `--restored`, whether a
+/// png put back to older bytes is what its commit draws.
 sealed class GoldenCheck {
   const new(this.golden);
 
@@ -40,7 +42,9 @@ final class Verified extends GoldenCheck {
 /// The committed png is not what its commit draws here.
 ///
 /// On the machine that rendered the png, that means the commit cannot draw
-/// its own png: the png was committed before its code, or with part of it.
+/// its own png: the png was committed before its code, or with part of it;
+/// or, when [restoredFrom] is set, it put back an older commit's png that
+/// its code no longer draws.
 final class Mismatch extends GoldenCheck {
   /// [golden] as [commit] has it ([committed]) differs from [rendered], that
   /// commit's render here; [diffs] are the images of the difference.
@@ -51,7 +55,11 @@ final class Mismatch extends GoldenCheck {
     required this.rendered,
     required this.diffs,
     required this.difference,
+    this.restoredFrom,
   });
+
+  /// The older commit whose png [commit] put back, when it is a restore.
+  final String? restoredFrom;
 
   /// The commit that last changed the png.
   final String commit;
@@ -81,6 +89,7 @@ final class Mismatch extends GoldenCheck {
     'committed': committed,
     'rendered': rendered,
     'diffs': diffs,
+    'restoredFrom': ?restoredFrom,
   };
 }
 
@@ -132,4 +141,84 @@ final class Uncommitted extends GoldenCheck {
 
   @override
   Map<String, Object?> get _details => {'result': 'uncommitted'};
+}
+
+/// `--restored`: the png puts back an older commit's bytes, and the commit
+/// that put them back draws, on this machine, what the older one drew. A
+/// true revert, its code and its picture both put back.
+final class RestoreVerified extends GoldenCheck {
+  /// [golden]'s [restore] draws what it claims.
+  const new(super.golden, this.restore);
+
+  /// Which commit put back which commit's png.
+  final Restore restore;
+
+  @override
+  bool get isFailure => false;
+
+  @override
+  Map<String, Object?> get _details => {
+    'result': 'restoreVerified',
+    'commit': restore.restoredAt,
+    'restoredFrom': restore.original,
+  };
+}
+
+/// `--restored`: the png puts back an older commit's bytes, and the commit
+/// that put them back draws something else. Both renders are this
+/// machine's, so this means the same on every machine: the png is stale.
+final class StaleRestore extends GoldenCheck {
+  /// [golden]'s [restore] does not draw what it claims: [original] is this
+  /// machine's render of the older commit, [rendered] of the restore.
+  const new(
+    super.golden,
+    this.restore, {
+    required this.original,
+    required this.rendered,
+    required this.diffs,
+    required this.difference,
+  });
+
+  /// Which commit put back which commit's png.
+  final Restore restore;
+
+  /// A copy of the older commit's render on this machine.
+  final String original;
+
+  /// A copy of the restoring commit's render on this machine.
+  final String rendered;
+
+  /// The diff images, as for a [Mismatch].
+  final List<String> diffs;
+
+  /// How they differ, in Flutter's words.
+  final String difference;
+
+  @override
+  bool get isFailure => true;
+
+  @override
+  Map<String, Object?> get _details => {
+    'result': 'staleRestore',
+    'commit': restore.restoredAt,
+    'restoredFrom': restore.original,
+    'difference': difference,
+    'original': original,
+    'rendered': rendered,
+    'diffs': diffs,
+  };
+}
+
+/// `--restored`: the png's bytes at the commit that last changed it are
+/// not an older commit's, so there is nothing to check on this machine.
+/// Counted, so the number of goldens looked at is visible.
+final class NotARestore extends GoldenCheck {
+  /// [golden] is not a restore.
+  const new(super.golden);
+
+  @override
+  bool get isFailure => false;
+
+  @override
+  Map<String, Object?> get _details => {'result': 'notARestore'};
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/package_location.dart';
 import 'package:portable_goldens/src/git/path_style.dart';
+import 'package:portable_goldens/src/git/restore.dart';
 import 'package:portable_goldens/src/process/process_runner.dart';
 
 /// Every question this package asks git, for one package in one repository.
@@ -99,6 +100,48 @@ final class GitRepo {
       for (final path in (result.stdout as String).split('\x00'))
         if (path.isNotEmpty) path,
     ];
+  }
+
+  /// The commits that changed [path] up to HEAD, newest first, each with
+  /// the blob it left there (null: it deleted the path); null when git
+  /// could not say.
+  ///
+  /// The history [lastCommitOf] walks, with the same simplification, so its
+  /// first commit is the one [lastCommitOf] names. A merge is listed when
+  /// it differs from every parent (`-c`), with the blob it resolved to.
+  /// Blobs are compared as stored, so a png in Git LFS compares by its
+  /// pointer, which names the image's own hash.
+  Future<List<BlobChange>?> historyOf(String path) async {
+    final out = await run([
+      'log',
+      '-c',
+      '--raw',
+      '--no-abbrev',
+      '--no-renames',
+      '--format=commit %H',
+      '--',
+      path,
+    ]);
+    if (out == null) return null;
+    final history = <BlobChange>[];
+    String? commit;
+    for (final line in _lines(out)) {
+      if (line.startsWith('commit ')) {
+        commit = line.substring('commit '.length).trim();
+      } else if (line.startsWith(':') && commit != null) {
+        // `:old new oldBlob newBlob M<TAB>path`, or a merge's
+        // `::m1 m2 m blob1 blob2 blob MM<TAB>path`: the blob after the
+        // commit is the last before the status. All zeros: deleted.
+        final fields = line.split('\t').first.split(' ');
+        final blob = fields[fields.length - 2];
+        history.add((
+          commit: commit,
+          blob: blob.replaceAll('0', '').isEmpty ? null : blob,
+        ));
+        commit = null;
+      }
+    }
+    return history;
   }
 
   /// [path] as [commit] has it, or null when it has none.
