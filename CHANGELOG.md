@@ -1,3 +1,15 @@
+## 0.6.1
+
+An extra test run that matches no test no longer fails the build.
+([#7](https://github.com/SupposedlySam/portable_goldens/issues/7))
+
+- With `extra_test_runs: [[--tags, <tag>]]`, a commit whose test files (or the ones near its
+  goldens, since 0.5.0) hold no test with the tag made `flutter test` exit 79, and the build
+  failed, though the default run had drawn every golden. Exit 79 from an extra run now means the
+  run drew nothing. A golden only that run draws is still caught, as unwritten.
+- A run that exits 79 otherwise (the default run) says that no test matched its selectors,
+  instead of blaming the pngs the build deletes.
+
 ## 0.6.0
 
 `verify --restored` checks, on any machine, that a png put back to older bytes is still what its

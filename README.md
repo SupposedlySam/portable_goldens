@@ -172,8 +172,10 @@ portable_goldens:
 ```
 
 Each run is `flutter test --update-goldens <its arguments> <the same files>`, after the default
-run and in the order listed. A run that exits non-zero fails the build, naming its arguments. The
-runs are read like the setup steps, and are part of the baseline's name in the cache in the same
+run and in the order listed. A run that matches no test (`flutter test` exits 79, as when no
+test file near a commit's goldens carries the tag) drew nothing, and the build goes on; a golden
+only that run would draw is then reported unwritten. A run that fails otherwise fails the build,
+naming its arguments. The runs are read like the setup steps, and are part of the baseline's name in the cache in the same
 way, in order, since a later run may write over an earlier one's png.
 
 ### Png fixtures under `test/`

@@ -206,18 +206,20 @@ final class BaselineBuilder {
       );
     }
 
+    Future<ProcessResult?> runFlutter(List<String> args) async => await _run(
+      flutter,
+      args,
+      workingDirectory: package,
+      environment: env,
+      includeParentEnvironment: false,
+    );
+
     Future<void> step(
       List<String> args,
       String what, {
       String why = '',
     }) async => check(
-      await _run(
-        flutter,
-        args,
-        workingDirectory: package,
-        environment: env,
-        includeParentEnvironment: false,
-      ),
+      await runFlutter(args),
       '`flutter ${args.first}` $what',
       why: why,
     );
@@ -252,12 +254,22 @@ final class BaselineBuilder {
       _deletePngs(Directory('$package$_goldensFolder'));
       final before = PngSnapshot.of(package);
       for (final run in runs) {
-        await step(
-          run.args,
-          ['with --update-goldens', ...run.extra].join(' '),
-          why:
-              ". The build deletes the commit's pngs under $_goldensFolder/ "
-              'first, so a test that reads one as input fails here',
+        final result = await runFlutter(run.args);
+        final noneMatched = result?.exitCode == _noTestsRan;
+        // An extra run selects tests by its arguments, often a tag, and a
+        // commit (or the files near its goldens) may hold none it selects:
+        // that run drew nothing, and the commit is not at fault (#7: five
+        // commits of one prepare failed so). A golden that only such a run
+        // draws is still missed: it is unwritten, and reported as that.
+        if (noneMatched && run.extra.isNotEmpty) continue;
+        check(
+          result,
+          '`flutter test` ${['with --update-goldens', ...run.extra].join(' ')}',
+          why: noneMatched
+              ? ': no test matched its selectors'
+              : ". The build deletes the commit's pngs under "
+                    '$_goldensFolder/ first, so a test that reads one as '
+                    'input fails here',
         );
       }
       // What the runs wrote, and only that: a png that was in the checkout
@@ -283,6 +295,10 @@ final class BaselineBuilder {
     }
     return Built(written, ran, narrowed: narrowed);
   }
+
+  // What `flutter test` exits with when no test matched its selection:
+  // package:test's `noTestsRan` (test_core's lib/src/util/exit_codes.dart).
+  static const _noTestsRan = 79;
 
   // The package's folder of test files, whose pngs the build deletes.
   static const _goldensFolder = 'test';

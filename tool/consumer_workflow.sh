@@ -26,6 +26,10 @@
 # throwaway checkout's smudge, the baseline build, the compare. The objects
 # stay in the repository's own store; there is no LFS server.
 #
+# The pubspec also asks for an extra test run by a tag no test carries, so
+# every build has a run that matches no test, which `flutter test` exits 79
+# for (#7). Every build must still succeed.
+#
 # What it does not cover: a second machine (the cross-machine claim is the
 # key's, and needs two machines), submodules, a shallow clone, and an LFS
 # object that has to be downloaded.
@@ -73,6 +77,8 @@ dev_dependencies:
 portable_goldens:
   setup:
     - dart run tool/generate.dart
+  extra_test_runs:
+    - [--run-skipped, --tags, goldenDevices]
 EOF
 mkdir -p "$consumer/tool"
 cat > "$consumer/tool/generate.dart" <<'EOF'

@@ -1,6 +1,6 @@
 name: portable_goldens
 description: "A golden file comparator that compares each golden exactly against a baseline this machine rendered, built from the commit that last changed it."
-version: 0.6.0
+version: 0.6.1
 repository: https://github.com/SupposedlySam/portable_goldens
 topics:
   - golden

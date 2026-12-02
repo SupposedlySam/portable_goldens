@@ -7,6 +7,9 @@ import 'package:portable_goldens/src/process/shell.dart';
 
 import 'support/repo.dart';
 
+// What `flutter test` exits with when no test matched its selection.
+const noTestsRan = 79;
+
 void main() {
   late TestRepo repo;
   late Directory cache;
@@ -481,6 +484,73 @@ void main() {
             ['--run-skipped', '--tags', 'goldenDevices'],
             ['--tags', 'slow'],
           ]).unitOf('root')}/',
+        ),
+      );
+    });
+
+    test('a run that matches no test drew nothing, and the build stands '
+        '(#7)', () async {
+      configure('    - [--run-skipped, --tags, goldenDevices]\n');
+      final flutter = FakeFlutter(
+        renders: ['test/goldens/a.png'],
+        testExitCodeOf: (arguments) =>
+            arguments.contains('goldenDevices') ? noTestsRan : null,
+      );
+
+      final a = await session(flutter).baselineFor('test/goldens/a.png');
+
+      expect(a, isA<MachineBaseline>());
+      expect(
+        [for (final run in flutter.testRuns) run.args.contains('--tags')],
+        [false, true],
+        reason: 'the tagged run ran, and matched nothing',
+      );
+    });
+
+    test('a golden only that run draws is still unbuilt, not taken from '
+        'nothing', () async {
+      configure('    - [--run-skipped, --tags, goldenDevices]\n');
+      // The test that drew b.png lost its tag: the tagged run matches no
+      // test, and no run draws b.png.
+      final flutter = FakeFlutter(
+        renders: ['test/goldens/a.png'],
+        testExitCodeOf: (arguments) =>
+            arguments.contains('goldenDevices') ? noTestsRan : null,
+      );
+
+      await expectLater(
+        session(flutter).baselineFor('test/goldens/b.png'),
+        throwsA(
+          isA<BuildFailure>().having(
+            (f) => f.message,
+            'message',
+            contains('did not write test/goldens/b.png'),
+          ),
+        ),
+      );
+    });
+
+    test('the default run matching no test still fails, saying so', () async {
+      configure('    - [--tags, slow]\n');
+      final flutter = FakeFlutter(
+        testExitCodeOf: (arguments) =>
+            arguments.contains('--tags') ? null : noTestsRan,
+      );
+
+      await expectLater(
+        session(flutter).baselineFor('test/goldens/a.png'),
+        throwsA(
+          isA<BuildFailure>().having(
+            (f) => f.message,
+            'message',
+            allOf(
+              startsWith(
+                '`flutter test` with --update-goldens exited 79: no test '
+                'matched its selectors',
+              ),
+              isNot(contains('deletes the commit')),
+            ),
+          ),
         ),
       );
     });
