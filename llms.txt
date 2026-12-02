@@ -24,7 +24,7 @@ It is NOT the right tool when:
 
 ## Adding it to a project
 
-1. `dev_dependencies: portable_goldens: ^0.3.0`
+1. `dev_dependencies: portable_goldens: ^0.4.0`
 2. Create `test/flutter_test_config.dart`:
 
    ```dart
@@ -40,7 +40,9 @@ It is NOT the right tool when:
 
    If the file already exists, add the `install()` call before `await testMain()`. If another
    comparator is already set there, `install()` leaves it and says so once on stderr;
-   `install(strict: true)` throws instead.
+   `install(strict: true)` throws instead. If it is the project's own `LocalFileComparator`
+   subclass (a tolerance, say), `install(delegateFallbacks: true)` wraps it: machine baselines
+   decide where they apply, and every fallback and `--update-goldens` go to it.
 3. Leave the tests alone: they keep calling `matchesGoldenFile`. If they call it through a
    wrapper (alchemist's `goldenTest`), list the wrapper under `portable_goldens:
    golden_test_markers:` in `pubspec.yaml`, or a baseline build never runs those files. A
@@ -93,7 +95,11 @@ repository around the package; a shallow clone; a repository with no commit; no 
 engine or framework revision cannot be found; the run is itself a baseline build (the one reason
 never printed). For one golden (`GoldenFallback`, `CheckoutFailed`): the png is outside the
 repository or the package; no commit has it; its commit cannot be checked out.
-`CommittedBaseline.reason` is a sealed `FallbackReason`, so code can switch on it.
+`CommittedBaseline.reason` is a sealed `FallbackReason`, so code can switch on it; its `code`
+(`shallowClone`, `uncommitted`, ...) is stable. `report` lists each golden that passed after a
+fallback (outcome `fellBack`, with `fallback` and `decidedBy` in `--json`). In CI, set
+`PORTABLE_GOLDENS_REQUIRE_MACHINE_BASELINES=1` so a fallback fails the golden instead (a build's
+own run is exempt).
 
 ## Facts that are easy to get wrong
 

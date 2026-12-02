@@ -6,6 +6,11 @@ enum GoldenOutcome {
   /// It passed, and this branch changed it: listed with its diff against
   /// what it was before the branch.
   changed,
+
+  /// It passed against the committed image, because machine baselines did
+  /// not apply to it: listed so a run that fell back does not pass for one
+  /// that checked machine baselines.
+  fellBack,
 }
 
 /// One golden's last comparison, as the `report` command lists it.
@@ -18,6 +23,8 @@ final class ReportEntry {
     required this.diffs,
     required this.at,
     this.run,
+    this.fallback,
+    this.decidedBy,
   });
 
   /// An entry as [toJson] wrote it; throws [FormatException] when it is not
@@ -37,6 +44,8 @@ final class ReportEntry {
         diffs: diffs.cast<String>().toList(),
         at: DateTime.parse(at),
         run: json['run'] as String?,
+        fallback: json['fallback'] as String?,
+        decidedBy: json['decidedBy'] as String?,
       );
     }
     throw FormatException('Not a report entry', json);
@@ -61,6 +70,15 @@ final class ReportEntry {
   /// The test run that recorded it; see `GoldenReport.run`.
   final String? run;
 
+  /// The code of the reason it was compared with the committed image
+  /// (`FallbackReason.code`), or null when it was compared with a machine
+  /// baseline or the working tree.
+  final String? fallback;
+
+  /// What compared it: `portable_goldens`, or the type of the comparator
+  /// it delegated a fallback to. Null in an entry an older version wrote.
+  final String? decidedBy;
+
   /// This entry, recorded by [run].
   ReportEntry inRun(String? run) => ReportEntry(
     golden: golden,
@@ -69,6 +87,8 @@ final class ReportEntry {
     diffs: diffs,
     at: at,
     run: run,
+    fallback: fallback,
+    decidedBy: decidedBy,
   );
 
   /// The entry as JSON.
@@ -79,5 +99,7 @@ final class ReportEntry {
     'diffs': diffs,
     'at': at.toIso8601String(),
     'run': ?run,
+    'fallback': ?fallback,
+    'decidedBy': ?decidedBy,
   };
 }

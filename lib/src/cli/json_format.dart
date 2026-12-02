@@ -5,7 +5,8 @@
 /// [version] when a field is removed or changes meaning; a new field leaves
 /// it as it is.
 enum JsonFormat {
-  /// `report --json`: the failed goldens and the ones this branch changed.
+  /// `report --json`: the failed goldens, the ones this branch changed, and
+  /// the ones that fell back to the committed images.
   report(1),
 
   /// `verify --json`: each golden's check, and whether verify passed.

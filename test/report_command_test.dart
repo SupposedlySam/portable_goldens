@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portable_goldens/baselines.dart';
 import 'package:portable_goldens/src/cli/command_context.dart';
 import 'package:portable_goldens/src/cli/command_runner.dart';
+import 'package:portable_goldens/src/compare/portable_golden_comparator.dart';
 
 import 'support/repo.dart';
 
@@ -155,6 +156,97 @@ void main() {
           'diffs': <String>[],
         },
       ],
+      'fellBack': <Object?>[],
+    });
+  });
+
+  group('goldens that fell back to the committed images', () {
+    // Three goldens of a shallow clone, and one a project's own comparator
+    // decided; a failure against the committed image as well.
+    void fellBack() {
+      ReportEntry entry(
+        String golden, {
+        GoldenOutcome outcome = GoldenOutcome.fellBack,
+        String reason = 'the clone is shallow',
+        String code = 'shallowClone',
+        String decidedBy = portableGoldensDecider,
+      }) => ReportEntry(
+        golden: golden,
+        outcome: outcome,
+        baseline: 'the committed image, because $reason',
+        diffs: const [],
+        at: DateTime.now(),
+        fallback: code,
+        decidedBy: decidedBy,
+      );
+      for (final name in ['a', 'b', 'c', 'd', 'e']) {
+        repo.write('test/goldens/$name.png', name);
+      }
+      GoldenReport(repo.dir)
+        ..record(entry('test/goldens/a.png'))
+        ..record(entry('test/goldens/b.png'))
+        ..record(entry('test/goldens/c.png'))
+        ..record(
+          entry(
+            'test/goldens/d.png',
+            reason: 'no commit has the golden',
+            code: 'uncommitted',
+            decidedBy: 'TolerantComparator',
+          ),
+        )
+        ..record(entry('test/goldens/e.png', outcome: GoldenOutcome.failed));
+    }
+
+    test(
+      'are listed by reason, a line each, and do not fail the report',
+      () async {
+        fellBack();
+
+        final (code, out, err) = await report();
+
+        expect(code, 1, reason: 'e.png failed: $err');
+        expect(
+          out,
+          startsWith(
+            'Passed against the committed images, not machine baselines (4):\n'
+            '  3 goldens: the committed image, because the clone is shallow '
+            '[shallowClone]; decided by portable_goldens\n'
+            '  1 golden: the committed image, because no commit has the golden '
+            '[uncommitted]; decided by TolerantComparator\n'
+            "Failed against this machine's baseline (1):\n"
+            '  test/goldens/e.png\n',
+          ),
+        );
+      },
+    );
+
+    test('--json lists each, and the reason of a failure', () async {
+      fellBack();
+
+      final (_, out, _) = await report(['--json']);
+      final document = jsonDecode(out) as Map<String, Object?>;
+
+      expect(document['failed'], [
+        {
+          'golden': 'test/goldens/e.png',
+          'diffs': <String>[],
+          'fallback': 'shallowClone',
+          'decidedBy': portableGoldensDecider,
+        },
+      ]);
+      final listed = document['fellBack']! as List<Object?>;
+      expect(listed, hasLength(4));
+      expect(listed.last, {
+        'golden': 'test/goldens/d.png',
+        'fallback': 'uncommitted',
+        'baseline': 'the committed image, because no commit has the golden',
+        'decidedBy': 'TolerantComparator',
+      });
+    });
+
+    test('with nothing that fell back, nothing is said of it', () async {
+      final (_, out, _) = await report();
+      expect(out, isNot(contains('committed images')));
     });
   });
 }

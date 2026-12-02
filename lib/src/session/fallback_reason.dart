@@ -12,6 +12,10 @@ import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 sealed class FallbackReason {
   /// The reason as a phrase, to follow "because".
   String get phrase;
+
+  /// The reason as a stable word, for tools: `report --json` records it,
+  /// and it never changes when [phrase] is reworded.
+  String get code;
 }
 
 /// What a reason prints as.
@@ -51,6 +55,9 @@ enum SessionFallback with _ReadsAsPhrase implements FallbackReason {
 
   @override
   final String phrase;
+
+  @override
+  String get code => name;
 }
 
 /// Machine baselines apply to the process, but not to this golden.
@@ -68,6 +75,9 @@ enum GoldenFallback with _ReadsAsPhrase implements FallbackReason {
 
   @override
   final String phrase;
+
+  @override
+  String get code => name;
 }
 
 /// The commit that last changed the golden could not be checked out to
@@ -81,4 +91,7 @@ final class CheckoutFailed with _ReadsAsPhrase implements FallbackReason {
 
   @override
   String get phrase => '$failure';
+
+  @override
+  String get code => 'checkoutFailed';
 }

@@ -1,3 +1,23 @@
+## 0.4.0
+
+Fallbacks are visible, can be made to fail, and can go to a project's own comparator.
+([#4](https://github.com/SupposedlySam/portable_goldens/issues/4),
+[#6](https://github.com/SupposedlySam/portable_goldens/issues/6))
+
+- `report` lists the goldens that passed against the committed images because machine baselines
+  did not apply, one line per reason in text and each golden under `fellBack` in `--json`. Before,
+  a fallback that passed was in no report, so a run that fell back looked like one that checked
+  machine baselines. A failure or branch change against the committed image carries the same
+  `fallback` code, and every new entry says what decided it (`decidedBy`).
+- `PORTABLE_GOLDENS_REQUIRE_MACHINE_BASELINES=1` fails each golden that falls back, naming the
+  reason, and makes an `install()` that cannot install throw, as `strict: true` does. A baseline
+  build's own run is exempt.
+- `PortableGoldenComparator.install(delegateFallbacks: true)` wraps a `LocalFileComparator`
+  subclass already in place instead of leaving it alone: machine baselines decide where they
+  apply, and every fallback, and `--update-goldens`, goes to that comparator.
+- `FallbackReason.code` is the reason as a stable word, e.g. `shallowClone`.
+- `GoldenOutcome` has a new value, `fellBack`: a `switch` over it needs a case.
+
 ## 0.3.0
 
 Every baseline is rebuilt once after the upgrade, since the builds of 0.2.0 and before may lack

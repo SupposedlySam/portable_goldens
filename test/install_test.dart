@@ -41,9 +41,11 @@ void main() {
     expect('$said', isEmpty);
   });
 
-  for (final (name, make) in [
-    ('another comparator', _Foreign.new),
-    ('a LocalFileComparator subclass', _TolerantLocal.new),
+  // A subclass can be wrapped, so the notice says how.
+  const wraps = ' `install(delegateFallbacks: true)` wraps it instead.';
+  for (final (name, make, hint) in [
+    ('another comparator', _Foreign.new, ''),
+    ('a LocalFileComparator subclass', _TolerantLocal.new, wraps),
   ]) {
     test('$name is left in place, and that is said once', () {
       final foreign = make();
@@ -58,8 +60,21 @@ void main() {
         'portable_goldens: not installed: goldenFileComparator is a '
             '${foreign.runtimeType}, not the LocalFileComparator flutter '
             'test sets, so goldens compare with it and not with machine '
-            'baselines.\n',
+            'baselines.$hint\n',
       );
+    });
+
+    test('$name with $requireEnvironmentVariable=1: install throws', () {
+      final foreign = make();
+      goldenFileComparator = foreign;
+
+      expect(
+        () => PortableGoldenComparator.install(
+          environment: const {requireEnvironmentVariable: '1'},
+        ),
+        throwsStateError,
+      );
+      expect(goldenFileComparator, same(foreign));
     });
 
     test('$name with strict: install throws, and leaves it in place', () {
@@ -80,6 +95,49 @@ void main() {
       expect('$said', isEmpty);
     });
   }
+
+  group('with delegateFallbacks', () {
+    test('a LocalFileComparator subclass is wrapped, and fallbacks go to '
+        'it', () {
+      final tolerant = _TolerantLocal();
+      goldenFileComparator = tolerant;
+
+      PortableGoldenComparator.install(delegateFallbacks: true);
+
+      expect(
+        goldenFileComparator,
+        isA<PortableGoldenComparator>().having(
+          (c) => c.fallbacksTo,
+          'fallbacksTo',
+          same(tolerant),
+        ),
+      );
+      expect('$said', isEmpty);
+    });
+
+    test('a plain LocalFileComparator is replaced as without it', () {
+      PortableGoldenComparator.install(delegateFallbacks: true);
+
+      expect(
+        goldenFileComparator,
+        isA<PortableGoldenComparator>().having(
+          (c) => c.fallbacksTo,
+          'fallbacksTo',
+          isNull,
+        ),
+      );
+    });
+
+    test('a comparator that is no LocalFileComparator is left in place', () {
+      final foreign = _Foreign();
+      goldenFileComparator = foreign;
+
+      PortableGoldenComparator.install(delegateFallbacks: true);
+
+      expect(goldenFileComparator, same(foreign));
+      expect('$said', contains('not installed'));
+    });
+  });
 }
 
 final class _Foreign extends GoldenFileComparator {

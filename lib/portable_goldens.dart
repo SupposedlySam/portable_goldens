@@ -16,4 +16,7 @@ library;
 
 export 'baselines.dart';
 export 'src/compare/portable_golden_comparator.dart'
-    show PortableGoldenComparator;
+    show
+        PortableGoldenComparator,
+        portableGoldensDecider,
+        requireEnvironmentVariable;

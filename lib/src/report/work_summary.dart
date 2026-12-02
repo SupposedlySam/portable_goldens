@@ -20,12 +20,15 @@ final class ChangedGolden {
     'golden': golden,
     'compared': isCompared,
     if (isCompared) 'baseline': entry?.baseline,
+    if (isCompared) 'fallback': ?entry?.fallback,
     'diffs': isCompared ? entry?.diffs ?? const <String>[] : const <String>[],
   };
 }
 
 /// What the work on a branch did to its goldens: the ones that failed
-/// against this machine's baseline, and the ones the branch changed.
+/// against this machine's baseline, the ones the branch changed, and the
+/// ones that passed against the committed image because machine baselines
+/// did not apply.
 final class WorkSummary {
   /// The summary of [entries], the recorded comparisons, for the goldens
   /// [changedByBranch] since [base]; [exists] says whether a golden's png is
@@ -49,10 +52,20 @@ final class WorkSummary {
         for (final golden in changedByBranch)
           ChangedGolden(golden, entry: byGolden[golden]),
       ],
+      fellBack: [
+        for (final entry in byGolden.values)
+          if (entry.outcome == GoldenOutcome.fellBack && exists(entry.golden))
+            entry,
+      ],
     );
   }
 
-  new _({required this.base, required this.failed, required this.changed});
+  new _({
+    required this.base,
+    required this.failed,
+    required this.changed,
+    required this.fellBack,
+  });
 
   /// The commit the branch is measured from, or null when machine baselines
   /// are not used.
@@ -64,13 +77,31 @@ final class WorkSummary {
   /// The goldens this branch changed.
   final List<ChangedGolden> changed;
 
+  /// The goldens that passed against the committed image, because machine
+  /// baselines did not apply to them.
+  final List<ReportEntry> fellBack;
+
   /// The json `report --json` writes.
   Map<String, Object?> toJson() => {
     'base': base,
     'failed': [
       for (final entry in failed)
-        {'golden': entry.golden, 'diffs': entry.diffs},
+        {
+          'golden': entry.golden,
+          'diffs': entry.diffs,
+          'fallback': ?entry.fallback,
+          'decidedBy': ?entry.decidedBy,
+        },
     ],
     'changed': [for (final golden in changed) golden.toJson()],
+    'fellBack': [
+      for (final entry in fellBack)
+        {
+          'golden': entry.golden,
+          'fallback': entry.fallback,
+          'baseline': entry.baseline,
+          'decidedBy': entry.decidedBy,
+        },
+    ],
   };
 }

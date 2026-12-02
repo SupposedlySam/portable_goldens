@@ -68,7 +68,7 @@ What follows from that:
 
 ```yaml
 dev_dependencies:
-  portable_goldens: ^0.3.0
+  portable_goldens: ^0.4.0
 ```
 
 ```dart
@@ -96,6 +96,20 @@ instead, so a suite cannot run with goldens that are not machine-checked:
 ```dart
 PortableGoldenComparator.install(strict: true); // throws a StateError if it cannot install
 ```
+
+If your own `LocalFileComparator` subclass is in place (one with a pixel tolerance, say), pass
+`delegateFallbacks: true` to keep it for what machine baselines do not cover:
+
+```dart
+goldenFileComparator = MyTolerantComparator(...); // yours, as before
+PortableGoldenComparator.install(delegateFallbacks: true);
+```
+
+Machine baselines then decide wherever they apply, with the exact compare: your tolerance is not
+used there, since the baseline and the render come from the same machine. Every golden that falls
+back to the committed image ([Fallbacks](#fallbacks)) goes to your comparator, and
+`--update-goldens` writes through it. `report` names the comparator that decided each fallback.
+A comparator that is not a `LocalFileComparator` at all is still left in place.
 
 Calling `install()` again is a no-op.
 
@@ -214,15 +228,20 @@ store again before it says every baseline is in place.
 
 ### `report`
 
-Reads what the last test run recorded and lists two groups:
+Reads what the last test run recorded and lists three groups:
 
-1. Each golden that **failed**, against this machine's baseline or against the committed image or
+1. The goldens that **passed against the committed images**, because machine baselines did not
+   apply to them ([Fallbacks](#fallbacks)): one line per reason, with how many and which
+   comparator decided, so a run that fell back does not pass for one that checked machine
+   baselines. Said only when there are any.
+2. Each golden that **failed**, against this machine's baseline or against the committed image or
    working-tree png it fell back to, with the paths of its diff images.
-2. Each golden **changed by this branch**, with its diff against what it was before the branch, or
+3. Each golden **changed by this branch**, with its diff against what it was before the branch, or
    "no diff". A golden the run did not compare says "not compared yet".
 
-It exits 1 if anything failed. With `--json` it writes the same two groups as one JSON document,
-for tools. Every `--json` document starts with its `schema` and `version`. The version goes up
+It exits 1 if anything failed; a fallback that passed does not fail it (to make one fail, see
+[Fallbacks](#fallbacks)). With `--json` it writes the same groups as one JSON document, for tools,
+listing each golden that fell back. Every `--json` document starts with its `schema` and `version`. The version goes up
 when a field is removed or changes meaning, never for a new field, so a tool can refuse a version
 it does not know:
 
@@ -235,9 +254,17 @@ it does not know:
   "changed": [
     {"golden": "test/goldens/a.png", "compared": true, "baseline": "<what it was compared with>", "diffs": ["..."]},
     {"golden": "test/goldens/c.png", "compared": false, "diffs": []}
+  ],
+  "fellBack": [
+    {"golden": "test/goldens/d.png", "fallback": "shallowClone", "baseline": "the committed image, because ...", "decidedBy": "portable_goldens"}
   ]
 }
 ```
+
+A golden that failed or changed against the committed image carries the same `fallback` field.
+`fallback` is the reason's stable code (`FallbackReason.code`: `shallowClone`, `notInRepository`,
+`uncommitted`, `checkoutFailed`, ...), and `decidedBy` is `portable_goldens` or the type of the
+comparator a fallback was delegated to.
 
 ### `verify`
 
@@ -372,7 +399,13 @@ new since the cached one. The cache key may be anything; the machine key inside 
 keeps one runner image's renders apart from another's.
 
 With a shallow clone, CI compares with the committed images like a plain `flutter test`, and
-says so once per test process.
+says so once per test process. In CI that is nearly always a setup mistake, so make it fail:
+
+```yaml
+- run: flutter test
+  env:
+    PORTABLE_GOLDENS_REQUIRE_MACHINE_BASELINES: '1'
+```
 
 ## How it works
 
@@ -421,7 +454,12 @@ once per test process:
 - the commit cannot be checked out;
 - the test runs inside a baseline build. This one is the design, so it is never printed.
 
-In code, `CommittedBaseline.reason` is a sealed `FallbackReason` to switch on.
+`report` lists the goldens that fell back, by reason. With
+`PORTABLE_GOLDENS_REQUIRE_MACHINE_BASELINES=1` each one fails instead, naming its reason, and an
+`install()` that cannot install throws as with `strict: true`. The baseline build is exempt.
+
+In code, `CommittedBaseline.reason` is a sealed `FallbackReason` to switch on, and its `code` is
+the stable word `report --json` records.
 
 ### The machine key
 
@@ -587,6 +625,7 @@ earlier run left, so a golden fixed or deleted since is not listed. A run is tol
 |---|---|
 | `PORTABLE_GOLDENS_CACHE` | Where the baselines live. |
 | `PORTABLE_GOLDENS_BASE` | The ref a branch's changes are measured from (its merge-base with HEAD). |
+| `PORTABLE_GOLDENS_REQUIRE_MACHINE_BASELINES` | Set to `1` to fail each golden that falls back to the committed image ([Fallbacks](#fallbacks)), and an `install()` that cannot install. For CI. |
 | `PORTABLE_GOLDENS_CHILD` | Set to `1` inside a baseline build. Set by the package, not by you. |
 
 ## Libraries

@@ -55,6 +55,7 @@ void main() {
     FakeFlutter? flutter,
     String? packageDir,
     Map<String, String> environment = const {'FLUTTER_ROOT': '/fake/flutter'},
+    LocalFileComparator? fallbacksTo,
   }) {
     final dir = packageDir ?? repo.dir;
     final fake =
@@ -73,7 +74,19 @@ void main() {
         runProcess: fake.call,
       ),
       report: GoldenReport(dir),
+      fallbacksTo: fallbacksTo,
     );
+  }
+
+  // A package outside any repository, with [committed] as its png: every
+  // golden there falls back, as `notInRepository`.
+  String outsideRepository() {
+    final plain = Directory.systemTemp.createTempSync('portable_goldens_plain');
+    addTearDown(() => plain.deleteSync(recursive: true));
+    File('${plain.path}/test/goldens/a.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(committed);
+    return plain.path;
   }
 
   test(
@@ -406,4 +419,174 @@ void main() {
       );
     },
   );
+
+  group('a golden that falls back', () {
+    late Notices processNotices;
+    late StringBuffer said;
+
+    setUp(() {
+      processNotices = Notices.process;
+      said = StringBuffer();
+      Notices.process = Notices(said);
+    });
+
+    tearDown(() => Notices.process = processNotices);
+
+    test('and passes is reported with its reason; one checked against '
+        'machine baselines is not', () async {
+      // The positive control: a machine baseline pass leaves no entry.
+      final machine = comparator();
+      expect(await machine.compare(renderedHere, golden), isTrue);
+      expect(machine.report.read(), isEmpty);
+
+      final plain = comparator(packageDir: outsideRepository());
+      expect(await plain.compare(committed, golden), isTrue);
+      final entry = plain.report.read().single;
+      expect(entry.golden, 'test/goldens/a.png');
+      expect(entry.outcome, GoldenOutcome.fellBack);
+      expect(entry.fallback, 'notInRepository');
+      expect(entry.decidedBy, portableGoldensDecider);
+      expect(
+        entry.baseline,
+        'the committed image, because the package is not in a git '
+        'repository',
+      );
+    });
+
+    test('and fails is reported with its reason', () async {
+      final plain = comparator(packageDir: outsideRepository());
+      await expectLater(
+        plain.compare(renderedHere, golden),
+        throwsFlutterError,
+      );
+      final entry = plain.report.read().single;
+      expect(entry.outcome, GoldenOutcome.failed);
+      expect(entry.fallback, 'notInRepository');
+    });
+
+    group('with $requireEnvironmentVariable=1', () {
+      const required = {
+        'FLUTTER_ROOT': '/fake/flutter',
+        requireEnvironmentVariable: '1',
+      };
+
+      test('fails, naming the reason, even when the image matches', () async {
+        final plain = comparator(
+          packageDir: outsideRepository(),
+          environment: required,
+        );
+        await expectLater(
+          plain.compare(committed, golden),
+          throwsA(
+            isA<FlutterError>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains('machine baselines are required here'),
+                contains('because the package is not in a git repository'),
+                contains('[notInRepository]'),
+              ),
+            ),
+          ),
+        );
+        final entry = plain.report.read().single;
+        expect(entry.outcome, GoldenOutcome.failed);
+        expect(entry.fallback, 'notInRepository');
+      });
+
+      test('still passes a golden machine baselines check', () async {
+        expect(
+          await comparator(environment: required).compare(renderedHere, golden),
+          isTrue,
+        );
+      });
+
+      test('leaves a build alone, which compares with the committed image '
+          'by design', () async {
+        final child = comparator(
+          flutter: FakeFlutter(),
+          environment: {...required, childEnvironmentVariable: '1'},
+        );
+        expect(await child.compare(committed, golden), isTrue);
+      });
+    });
+
+    group('with a comparator to fall back to', () {
+      test('goes to it, and its verdict is recorded with its name', () async {
+        final tolerant = _Tolerant(repo.dir, verdict: true);
+        final plain = comparator(
+          packageDir: outsideRepository(),
+          fallbacksTo: tolerant,
+        );
+
+        // A render the exact compare would fail, which the tolerance passes.
+        expect(await plain.compare(renderedHere, golden), isTrue);
+        expect(tolerant.compared, [golden]);
+        final entry = plain.report.read().single;
+        expect(entry.outcome, GoldenOutcome.fellBack);
+        expect(entry.decidedBy, '_Tolerant');
+        expect(
+          '$said',
+          'portable_goldens: comparing with the committed images through '
+              '_Tolerant, because the package is not in a git repository.\n',
+        );
+      });
+
+      test('a fail or a throw from it is recorded as a failure', () async {
+        final refusing = comparator(
+          packageDir: outsideRepository(),
+          fallbacksTo: _Tolerant(repo.dir, verdict: false),
+        );
+        expect(await refusing.compare(committed, golden), isFalse);
+        expect(refusing.report.read().single.outcome, GoldenOutcome.failed);
+
+        final throwing = comparator(
+          packageDir: outsideRepository(),
+          fallbacksTo: _Tolerant(repo.dir, verdict: null),
+        );
+        await expectLater(
+          throwing.compare(committed, golden),
+          throwsStateError,
+        );
+        final entry = throwing.report.read().single;
+        expect(entry.outcome, GoldenOutcome.failed);
+        expect(entry.decidedBy, '_Tolerant');
+      });
+
+      test('is not asked where machine baselines apply', () async {
+        final tolerant = _Tolerant(repo.dir, verdict: false);
+        final machine = comparator(fallbacksTo: tolerant);
+
+        expect(await machine.compare(renderedHere, golden), isTrue);
+        expect(tolerant.compared, isEmpty);
+      });
+
+      test('writes --update-goldens', () async {
+        final tolerant = _Tolerant(repo.dir, verdict: true);
+        await comparator(fallbacksTo: tolerant).update(golden, committed);
+        expect(tolerant.updated, [golden]);
+      });
+    });
+  });
+}
+
+// A project's own comparator, with a tolerance: [verdict] is what its
+// compare answers, or null to throw.
+final class _Tolerant extends LocalFileComparator {
+  new(String packageDir, {required this.verdict})
+    : super(Uri.file('$packageDir/test/a_test.dart'));
+
+  final bool? verdict;
+  final compared = <Uri>[];
+  final updated = <Uri>[];
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    compared.add(golden);
+    return verdict ?? (throw StateError('tolerance exceeded'));
+  }
+
+  @override
+  Future<void> update(Uri golden, Uint8List imageBytes) async =>
+      updated.add(golden);
 }
