@@ -4,6 +4,7 @@ import 'package:portable_goldens/src/build/baseline_builder.dart';
 import 'package:portable_goldens/src/build/build_config.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
+import 'package:portable_goldens/src/git/golden_paths.dart';
 import 'package:portable_goldens/src/machine/flutter_sdk.dart';
 import 'package:portable_goldens/src/machine/machine_key.dart';
 import 'package:portable_goldens/src/process/process_runner.dart';
@@ -71,14 +72,14 @@ final class MachineGoldens {
   Future<GoldenBaseline> baselineAtHead(String path) =>
       _session.then((s) => s.baselineAtHead(path));
 
-  /// The goldens matching [pathspec] (a git pathspec, relative to the
+  /// The goldens matching [paths] (git pathspec globs, relative to the
   /// package) whose baselines are missing on this machine, by the commit
   /// that last changed each.
   ///
   /// Every path this class returns is relative to the package, the form a
   /// test names a golden in and the report records it in.
-  Future<Map<String, List<String>>> missing(String pathspec) =>
-      _session.then((s) => s.missing(pathspec));
+  Future<Map<String, List<String>>> missing(GoldenPaths paths) =>
+      _session.then((s) => s.missing(paths));
 
   /// How this branch changed the golden at [path], or null when it did not.
   /// Never throws.
@@ -88,9 +89,9 @@ final class MachineGoldens {
   /// Builds [commit]'s baselines, once.
   Future<void> build(String commit) => _session.then((s) => s.build(commit));
 
-  /// The tracked goldens matching [pathspec].
-  Future<List<String>> goldens(String pathspec) =>
-      _session.then((s) => s.goldens(pathspec));
+  /// The tracked goldens matching [paths].
+  Future<List<String>> goldens(GoldenPaths paths) =>
+      _session.then((s) => s.goldens(paths));
 
   /// The golden at [path] (absolute, or relative to the package) as
   /// [commit] has it, read as its checkout would write it: its bytes, or
@@ -99,10 +100,10 @@ final class MachineGoldens {
   Future<CommittedFile?> committedImage(String commit, String path) =>
       _session.then((s) => s.committedImage(commit, path));
 
-  /// The goldens matching [pathspec] that this branch changed since its
+  /// The goldens matching [paths] that this branch changed since its
   /// merge-base with the default branch, sorted.
-  Future<List<String>> changedByBranch(String pathspec) =>
-      _session.then((s) => s.changedByBranch(pathspec));
+  Future<List<String>> changedByBranch(GoldenPaths paths) =>
+      _session.then((s) => s.changedByBranch(paths));
 
   /// The commit this branch is measured from, or null when machine
   /// baselines are not used.

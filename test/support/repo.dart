@@ -83,7 +83,17 @@ class FakeFlutter {
     this.checkoutFails = false,
     this.draw,
     this.onFlutter,
+    this.keepsUnchanged = false,
+    this.testExitCodeOf,
   });
+
+  /// What a test run with these arguments exits with, when not
+  /// [testExitCode].
+  final int? Function(List<String> arguments)? testExitCodeOf;
+
+  /// Whether a test run leaves a png that is already there with the bytes
+  /// it draws, as a comparator that spares the encoder's churn does.
+  final bool keepsUnchanged;
 
   /// Called with each `flutter` run's arguments and folder before it runs,
   /// while the checkout is still there to look at.
@@ -169,17 +179,31 @@ class FakeFlutter {
     ], workingDirectory: workingDirectory);
     final commit = (head.stdout as String).trim();
     for (final golden in renders) {
-      final file = File('$workingDirectory/$golden')
-        ..createSync(recursive: true);
-      if (draw case final draw?) {
-        file.writeAsBytesSync(draw(golden, commit));
-      } else {
-        file.writeAsStringSync('rendered $golden at $commit');
+      final file = File('$workingDirectory/$golden');
+      final bytes =
+          draw?.call(golden, commit) ??
+          utf8.encode('rendered $golden at $commit');
+      if (keepsUnchanged &&
+          file.existsSync() &&
+          _same(file.readAsBytesSync(), bytes)) {
+        continue;
       }
+      file
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(bytes);
     }
-    return ProcessResult(0, testExitCode, 'test output', 'Some tests failed.');
+    return ProcessResult(
+      0,
+      testExitCodeOf?.call(arguments) ?? testExitCode,
+      'test output',
+      'Some tests failed.',
+    );
   }
 }
+
+bool _same(List<int> a, List<int> b) =>
+    a.length == b.length &&
+    [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((same) => same);
 
 /// The environment the tests run git in.
 ///

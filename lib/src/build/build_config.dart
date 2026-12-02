@@ -21,6 +21,8 @@ const defaultGoldenTestMarker = 'matchesGoldenFile';
 ///     - dart run build_runner build --delete-conflicting-outputs
 ///   golden_test_markers:
 ///     - goldenTest
+///   extra_test_runs:
+///     - [--run-skipped, --tags, goldenDevices]
 /// ```
 ///
 /// It is read from the package as it is now, not from the commit being
@@ -31,8 +33,13 @@ const defaultGoldenTestMarker = 'matchesGoldenFile';
 /// unknown by another, and the cache's name for a build covers everything
 /// that changes what the build writes.
 final class BuildConfig {
-  /// A configuration of [setup] steps and extra [goldenTestMarkers].
-  const new({this.setup = SetupSteps.none, this.goldenTestMarkers = const []});
+  /// A configuration of [setup] steps, extra [goldenTestMarkers] and
+  /// [extraTestRuns].
+  const new({
+    this.setup = SetupSteps.none,
+    this.goldenTestMarkers = const [],
+    this.extraTestRuns = const [],
+  });
 
   /// The configuration in the `pubspec.yaml` in [packageDir]; [none] when
   /// there is no pubspec, or it has no [configKey].
@@ -73,29 +80,50 @@ final class BuildConfig {
       }
     }
 
+    YamlList list(String key, String what) => switch (config[key]) {
+      null => YamlList(),
+      final YamlList list => list,
+      _ => fail('`$configKey.$key` is not a list of ${what}s'),
+    };
+
     // Each item must be a non-blank string: a number, a list or an empty
     // line is a mistake, and building without it would hide that.
-    List<String> strings(String key, String what) {
-      final items = switch (config[key]) {
-        null => const <Object?>[],
-        final YamlList list => list,
-        _ => fail('`$configKey.$key` is not a list of ${what}s'),
-      };
-      return [
-        for (final (index, item) in items.indexed)
-          if (item is String && item.trim().isNotEmpty)
-            item
-          else
-            fail(
-              '`$configKey.$key` item ${index + 1} is not a $what: '
-              '${jsonEncode(item.toString())}',
-            ),
-      ];
-    }
+    bool isText(Object? item) => item is String && item.trim().isNotEmpty;
+    Never notA(String what, Object? item) =>
+        fail('$what: ${jsonEncode(item.toString())}');
+    List<String> strings(String key, String what) => [
+      for (final (index, item) in list(key, what).indexed)
+        if (isText(item))
+          item as String
+        else
+          notA('`$configKey.$key` item ${index + 1} is not a $what', item),
+    ];
 
+    // A run must have arguments: an empty one is the default run again.
+    const runs = '`$configKey.$extraTestRunsKey`';
     return BuildConfig(
       setup: SetupSteps(strings(_setupKey, 'command line')),
       goldenTestMarkers: strings(goldenTestMarkersKey, 'marker'),
+      extraTestRuns: [
+        for (final (index, run) in list(
+          extraTestRunsKey,
+          'argument list',
+        ).indexed)
+          if (run is YamlList && run.isNotEmpty)
+            [
+              for (final (at, argument) in run.indexed)
+                if (isText(argument))
+                  argument as String
+                else
+                  notA(
+                    '$runs item ${index + 1} has argument ${at + 1} that is '
+                    'not one',
+                    argument,
+                  ),
+            ]
+          else
+            notA('$runs item ${index + 1} is not a list of arguments', run),
+      ],
     );
   }
 
@@ -106,8 +134,15 @@ final class BuildConfig {
   /// The key that lists the extra markers.
   static const goldenTestMarkersKey = 'golden_test_markers';
 
+  /// The key that lists the extra test runs.
+  static const extraTestRunsKey = 'extra_test_runs';
+
   static const _setupKey = 'setup';
-  static const List<String> _keys = [_setupKey, goldenTestMarkersKey];
+  static const List<String> _keys = [
+    _setupKey,
+    goldenTestMarkersKey,
+    extraTestRunsKey,
+  ];
 
   /// What the build's checkout runs after `pub get`, before its tests.
   final SetupSteps setup;
@@ -116,6 +151,12 @@ final class BuildConfig {
   /// say `matchesGoldenFile` in their own file because a wrapper says it
   /// for them, such as alchemist's `goldenTest`.
   final List<String> goldenTestMarkers;
+
+  /// The arguments of each `flutter test` a build runs after the default
+  /// one, on the same files: for goldens a repository's default run leaves
+  /// out, such as tests it tags and skips unless asked
+  /// (`--run-skipped --tags <tag>`).
+  final List<List<String>> extraTestRuns;
 
   /// Every marker: a test file is run in a build when its source contains
   /// any of them.
@@ -127,24 +168,30 @@ final class BuildConfig {
   ///
   /// A baseline built with other setup steps (another code generator, other
   /// flags) may have rendered differently, and a build that ran other test
-  /// files wrote other pngs, so neither is ever read for this one: a build
-  /// from before a marker was added is complete without the pngs the marker
-  /// finds. Naming the folder after them, rather than checking a record
-  /// inside it, keeps two branches that configure differently from
-  /// rebuilding each other's baselines on every switch. `prune` removes the
-  /// old folders once they go unused.
+  /// files, or other runs of them, wrote other pngs, so neither is ever read
+  /// for this one: a build from before a marker was added is complete
+  /// without the pngs the marker finds. Naming the folder after them, rather
+  /// than checking a record inside it, keeps two branches that configure
+  /// differently from rebuilding each other's baselines on every switch.
+  /// `prune` removes the old folders once they go unused.
   ///
-  /// With no markers the hash is of the steps alone, as it was before
-  /// markers existed, so those baselines are still found. The markers are
-  /// sorted and deduplicated: their order does not change which files run.
+  /// With steps alone the hash is of the steps, as it was before markers
+  /// existed, and a key is hashed only when it is used, so a configuration
+  /// keeps its folder's name across versions: a build of a newer format
+  /// replaces the old one there rather than leaving it for `prune`. The
+  /// markers are sorted and deduplicated, since their order does not change
+  /// which files run; the runs are not, since a later run may write over an
+  /// earlier one's png.
   String unitOf(String packageUnit) {
-    if (setup.isEmpty && goldenTestMarkers.isEmpty) return packageUnit;
-    final named = goldenTestMarkers.isEmpty
-        ? jsonEncode(setup.commands)
-        : jsonEncode({
-            _setupKey: setup.commands,
-            goldenTestMarkersKey: ({...goldenTestMarkers}.toList()..sort()),
-          });
-    return '$packageUnit@${shortHash(named)}';
+    if (goldenTestMarkers.isEmpty && extraTestRuns.isEmpty) {
+      return setup.isEmpty
+          ? packageUnit
+          : '$packageUnit@${shortHash(jsonEncode(setup.commands))}';
+    }
+    return '$packageUnit@${shortHash(jsonEncode({
+      _setupKey: setup.commands,
+      goldenTestMarkersKey: ({...goldenTestMarkers}.toList()..sort()),
+      if (extraTestRuns.isNotEmpty) extraTestRunsKey: extraTestRuns,
+    }))}';
   }
 }

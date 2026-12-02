@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:portable_goldens/src/git/committed_file.dart';
+import 'package:portable_goldens/src/git/golden_paths.dart';
 import 'package:portable_goldens/src/git/sha.dart';
 import 'package:portable_goldens/src/session/golden_baseline.dart';
 import 'package:portable_goldens/src/session/machine_goldens.dart';
@@ -36,13 +37,16 @@ final class GoldenVerifier {
   /// committed png, the render and the diffs.
   final String outputDir;
 
-  /// The checks of the goldens matching [pathspec]: every tracked one when
+  /// The checks of the goldens matching [paths]: every tracked one when
   /// [all], else the ones this branch changed. In the order git lists them.
   ///
   /// A png the working tree changed since HEAD is checked as HEAD has it.
-  Future<List<GoldenCheck>> verify(String pathspec, {required bool all}) async {
-    final tracked = await goldens.goldens(pathspec);
-    final candidates = all ? tracked : await goldens.changedByBranch(pathspec);
+  Future<List<GoldenCheck>> verify(
+    GoldenPaths paths, {
+    required bool all,
+  }) async {
+    final tracked = await goldens.goldens(paths);
+    final candidates = all ? tracked : await goldens.changedByBranch(paths);
     final checks = <GoldenCheck?>[];
     final pending = <_Pending>[];
     for (final golden in candidates) {

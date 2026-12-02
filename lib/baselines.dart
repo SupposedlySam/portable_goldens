@@ -12,7 +12,8 @@ export 'src/build/setup_steps.dart' show SetupConfigError, SetupSteps;
 export 'src/git/committed_file.dart'
     show CommittedBytes, CommittedFile, LfsPointer, UnknownFile, UnreadFile;
 export 'src/git/git_repo.dart' show GitRepo;
-export 'src/git/package_location.dart' show PackageLocation;
+export 'src/git/golden_paths.dart' show GoldenPaths, defaultGoldens;
+export 'src/git/package_location.dart' show PackageLocation, Pathspecs;
 export 'src/machine/flutter_sdk.dart' show FlutterSdk;
 export 'src/machine/machine_key.dart' show MachineKey;
 export 'src/process/process_runner.dart' show ProcessRunner;

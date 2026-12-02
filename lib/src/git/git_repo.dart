@@ -142,21 +142,43 @@ final class GitRepo {
     ..._lines(await run(['ls-files', '--others', '--exclude-standard'])),
   };
 
-  /// The tracked files matching [pathspec], from the top level.
-  Future<List<String>> trackedFiles(String pathspec) async =>
-      _lines(await run(['ls-files', '--', pathspec]));
+  /// The tracked files [pathspecs] match, from the top level.
+  Future<List<String>> trackedFiles(Pathspecs pathspecs) =>
+      _matching(const ['ls-files'], pathspecs);
 
-  /// The tracked and the untracked, unignored files matching [pathspec].
-  Future<List<String>> workingFiles(String pathspec) async => _lines(
-    await run([
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '--',
-      pathspec,
-    ]),
-  );
+  /// The tracked and the untracked, unignored files [pathspecs] match.
+  Future<List<String>> workingFiles(Pathspecs pathspecs) => _matching(const [
+    'ls-files',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+  ], pathspecs);
+
+  // The files [listing] lists that [pathspecs] include, less those it
+  // excludes, in git's order.
+  //
+  // The excludes are listed on their own and subtracted, not handed to git
+  // as `:(exclude)` beside the includes: git 2.54's `ls-files`, given one
+  // include two folders deep and any exclude outside it, lists nothing at
+  // all. `git ls-files -- test/golden ':!zzz'` is empty with
+  // `test/golden/d.png` tracked and no `zzz` anywhere, while `-- test` and
+  // `-- test/golden ':!test/zzz'` list it (2026-12-01). Listing twice uses
+  // git's own matching for both, so a glob means what it means to git.
+  Future<List<String>> _matching(
+    List<String> listing,
+    Pathspecs pathspecs,
+  ) async {
+    final (:including, :excluding) = pathspecs;
+    final files = _lines(await run([...listing, '--', ...including]));
+    if (excluding.isEmpty) return files;
+    final excluded = {
+      ..._lines(await run([...listing, '--', ...excluding])),
+    };
+    return [
+      for (final file in files)
+        if (!excluded.contains(file)) file,
+    ];
+  }
 }
 
 Future<ProcessResult?> _start(

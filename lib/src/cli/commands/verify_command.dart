@@ -66,7 +66,7 @@ final class VerifyCommand extends GoldensCommand {
       goldens: goldens,
       pixels: context.pixels,
       outputDir: '$packageDir/$mismatchDir',
-    ).verify(arguments.value(goldensOption), all: everyGolden);
+    ).verify(goldenPathsOf(arguments), all: everyGolden);
     final failed = checks.any((check) => check.isFailure);
     if (arguments.flag(json)) {
       out.writeln(

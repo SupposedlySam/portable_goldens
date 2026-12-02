@@ -47,9 +47,7 @@ final class ReportCommand extends GoldensCommand {
     final dir = context.packageDir;
     final summary = WorkSummary.of(
       entries: GoldenReport(dir).read(),
-      changedByBranch: await goldens.changedByBranch(
-        arguments.value(goldensOption),
-      ),
+      changedByBranch: await goldens.changedByBranch(goldenPathsOf(arguments)),
       base: await goldens.base,
       exists: (golden) => File('$dir/$golden').existsSync(),
     );

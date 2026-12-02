@@ -2,18 +2,23 @@ import 'package:portable_goldens/src/cli/cli_option.dart';
 import 'package:portable_goldens/src/cli/command_context.dart';
 import 'package:portable_goldens/src/cli/exit_code.dart';
 import 'package:portable_goldens/src/cli/parsed_arguments.dart';
+import 'package:portable_goldens/src/git/golden_paths.dart';
 
-/// Which pngs are goldens, as a git pathspec glob relative to the package:
-/// Flutter's convention of a `goldens` folder beside the test.
-const defaultGoldens = '**/goldens/**/*.png';
-
-/// The `--goldens` option every command takes.
+/// The `--goldens` option every command takes, read with [goldenPathsOf].
 const goldensOption = ValueOption(
   name: 'goldens',
-  valueName: 'pathspec',
-  help: 'which pngs are goldens, as a git pathspec relative to the package',
+  valueName: 'glob',
+  help:
+      'which pngs are goldens, as a git pathspec glob relative to the '
+      'package; `:!<glob>` or `:(exclude)<glob>` leaves pngs out',
   defaultValue: defaultGoldens,
+  check: GoldenPaths.problemWith,
+  repeatable: true,
 );
+
+/// The goldens [arguments] name with `--goldens`.
+GoldenPaths goldenPathsOf(ParsedArguments arguments) =>
+    GoldenPaths.parse(arguments.values(goldensOption));
 
 /// One `dart run portable_goldens:<name>` command.
 ///

@@ -1,6 +1,11 @@
 import 'dart:io';
 
+import 'package:portable_goldens/src/git/golden_paths.dart';
 import 'package:portable_goldens/src/git/path_style.dart';
+
+/// Git pathspecs: the files `including` matches, less those `excluding`
+/// does, each a plain pathspec that matches from the top level.
+typedef Pathspecs = ({List<String> including, List<String> excluding});
 
 /// Where a package sits in its git repository, and the conversions between
 /// the three ways a path is written: absolute, relative to the repository's
@@ -39,9 +44,12 @@ final class PackageLocation {
       ? 'root'
       : prefix.substring(0, prefix.length - 1).replaceAll('/', '__');
 
-  /// [packagePathspec], a git pathspec glob relative to the package, as one
-  /// relative to the top level.
-  String pathspec(String packagePathspec) => ':(glob)$prefix$packagePathspec';
+  /// [goldens], whose globs are relative to the package, as the git
+  /// pathspecs that match them from the top level.
+  Pathspecs pathspecs(GoldenPaths goldens) => (
+    including: [for (final glob in goldens.includes) ':(glob)$prefix$glob'],
+    excluding: [for (final glob in goldens.excludes) ':(glob)$prefix$glob'],
+  );
 
   /// The package-relative form of [repoPath], or null when it is outside the
   /// package.

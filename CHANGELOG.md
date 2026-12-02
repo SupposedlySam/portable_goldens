@@ -1,3 +1,31 @@
+## 0.3.0
+
+Every baseline is rebuilt once after the upgrade, since the builds of 0.2.0 and before may lack
+goldens (below).
+([#2](https://github.com/SupposedlySam/portable_goldens/issues/2))
+
+- A baseline build deletes the commit's pngs under `test/` before its tests. A comparator that
+  keeps a png it renders the same, such as a commit's own from before this package was adopted,
+  left those goldens untouched, so the build did not take them and they failed as not written:
+  254 of them in one repository. A test that reads a png under `test/` as input now fails in the
+  build: keep such inputs elsewhere, in `assets/` say.
+- `.complete` records the format of the build that wrote the folder, and a folder from an older
+  format is rebuilt in place.
+- `extra_test_runs:` in the pubspec's `portable_goldens:` block lists the arguments of more
+  `flutter test --update-goldens` runs of the same files, after the default one: for goldens the
+  default run leaves out, such as tests tagged and skipped unless asked for
+  (`[--run-skipped, --tags, goldenDevices]`). They are part of the baseline's name in the cache,
+  as the markers are; a configuration of markers alone keeps its 0.2.0 name.
+- `--goldens` may be given more than once, and `:!<glob>` (or `:^<glob>`) and `:(exclude)<glob>`
+  leave pngs out. Excludes alone subtract from the default `**/goldens/**/*.png`, so a nightly
+  `prepare` on one OS can leave out the goldens another renders. Other pathspec magic exits 64.
+- `prepare` says "1 golden", not "1 goldens".
+- Breaking, in `package:portable_goldens/baselines.dart`: `MachineGoldens.missing`, `goldens` and
+  `changedByBranch`, and `GoldenVerifier.verify`, take a `GoldenPaths` in place of a pathspec
+  string (`GoldenPaths.conventional` is the default, and `GoldenPaths.parse` reads `--goldens`
+  values). `GitRepo.trackedFiles` and `workingFiles` take `Pathspecs`, from
+  `PackageLocation.pathspecs`. `PortableGoldenComparator` is unchanged.
+
 ## 0.2.0
 
 - `golden_test_markers:` in the pubspec's `portable_goldens:` block lists more markers a baseline

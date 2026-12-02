@@ -21,14 +21,19 @@ final class ValueOption extends CliOption {
   ///
   /// [check] says what is wrong with a value given, as a phrase that
   /// follows the option's name (`must be a whole number`), or null when it
-  /// is fine; the default is not checked.
+  /// is fine; the default is not checked. A [repeatable] option may be
+  /// given more than once, and keeps every value.
   const new({
     required super.name,
     required super.help,
     required this.valueName,
     required this.defaultValue,
     this.check,
+    this.repeatable = false,
   });
+
+  /// Whether it may be given more than once.
+  final bool repeatable;
 
   /// What is wrong with a value, or null when nothing is.
   final String? Function(String value)? check;
@@ -43,10 +48,14 @@ final class ValueOption extends CliOption {
   final String defaultValue;
 
   @override
-  String get synopsis => '--$name <$valueName>';
+  String get synopsis => '--$name <$valueName>${repeatable ? '...' : ''}';
 
   @override
-  String get described => '$help (default: $defaultValue)';
+  String get described => [
+    '$help (default: $defaultValue',
+    if (repeatable) '; may be repeated',
+    ')',
+  ].join();
 }
 
 /// An option without a value, false unless given: `--name`.

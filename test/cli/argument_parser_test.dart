@@ -17,7 +17,15 @@ void main() {
     defaultValue: 'none',
     check: _positive,
   );
-  const parser = ArgumentParser([goldens, json, days]);
+  const paths = ValueOption(
+    name: 'paths',
+    valueName: 'glob',
+    help: 'which',
+    defaultValue: 'all',
+    check: _positive,
+    repeatable: true,
+  );
+  const parser = ArgumentParser([goldens, json, days, paths]);
 
   Parsed parsed(List<String> args) => parser.parse(args) as Parsed;
 
@@ -56,6 +64,23 @@ void main() {
       error(['--goldens', 'a', '--goldens', 'b']),
       '--goldens is given twice',
     );
+  });
+
+  test('a repeatable option keeps every value, in order, each checked; its '
+      'default when absent', () {
+    expect(
+      parsed(['--paths', '3', '--json', '--paths=1', '--paths', '2']).arguments
+          .values(paths),
+      ['3', '1', '2'],
+    );
+    expect(parsed(const []).arguments.values(paths), ['all']);
+    expect(
+      error(['--paths', '1', '--paths', 'x']),
+      '--paths must be positive, not "x"',
+    );
+    expect(paths.synopsis, '--paths <glob>...');
+    expect(paths.described, 'which (default: all; may be repeated)');
+    expect(goldens.described, 'which pngs (default: default/**)');
   });
 
   test('a value its option checks is a usage error when wrong, either way it '

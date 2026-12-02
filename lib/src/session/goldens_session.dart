@@ -5,6 +5,7 @@ import 'package:portable_goldens/src/build/build_config.dart';
 import 'package:portable_goldens/src/build/checkout_unavailable.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
+import 'package:portable_goldens/src/git/golden_paths.dart';
 import 'package:portable_goldens/src/git/sha.dart';
 import 'package:portable_goldens/src/session/branch_change.dart';
 import 'package:portable_goldens/src/session/fallback_reason.dart';
@@ -28,9 +29,9 @@ sealed class GoldensSession {
   /// render of the commit that last changed it, never the working tree.
   Future<GoldenBaseline> baselineAtHead(String path);
 
-  /// The goldens matching [pathspec] whose baselines are missing here, by
+  /// The goldens matching [paths] whose baselines are missing here, by
   /// the commit that last changed each; package-relative.
-  Future<Map<String, List<String>>> missing(String pathspec);
+  Future<Map<String, List<String>>> missing(GoldenPaths paths);
 
   /// How this branch changed the golden at [path], or null.
   Future<BranchChange?> branchChange(String path);
@@ -38,16 +39,16 @@ sealed class GoldensSession {
   /// Builds [commit]'s baselines, once.
   Future<void> build(String commit);
 
-  /// The tracked goldens matching [pathspec], package-relative.
-  Future<List<String>> goldens(String pathspec);
+  /// The tracked goldens matching [paths], package-relative.
+  Future<List<String>> goldens(GoldenPaths paths);
 
   /// The golden at [path] (absolute, or relative to the package) as
   /// [commit] has it, or null when it has none.
   Future<CommittedFile?> committedImage(String commit, String path);
 
-  /// The goldens matching [pathspec] this branch changed, relative to the
+  /// The goldens matching [paths] this branch changed, relative to the
   /// package, sorted.
-  Future<List<String>> changedByBranch(String pathspec);
+  Future<List<String>> changedByBranch(GoldenPaths paths);
 
   /// The commit this branch is measured from, or null.
   String? get base;
@@ -77,7 +78,8 @@ final class FallbackSession extends GoldensSession {
       CommittedBaseline(reason);
 
   @override
-  Future<Map<String, List<String>>> missing(String pathspec) async => const {};
+  Future<Map<String, List<String>>> missing(GoldenPaths paths) async =>
+      const {};
 
   @override
   Future<BranchChange?> branchChange(String path) async => null;
@@ -86,14 +88,14 @@ final class FallbackSession extends GoldensSession {
   Future<void> build(String commit) async {}
 
   @override
-  Future<List<String>> goldens(String pathspec) async => const [];
+  Future<List<String>> goldens(GoldenPaths paths) async => const [];
 
   @override
   Future<CommittedFile?> committedImage(String commit, String path) async =>
       null;
 
   @override
-  Future<List<String>> changedByBranch(String pathspec) async => const [];
+  Future<List<String>> changedByBranch(GoldenPaths paths) async => const [];
 
   @override
   String? get base => null;
@@ -207,7 +209,7 @@ final class ActiveSession extends GoldensSession {
   /// baseline. A golden this branch changed also needs the commit it was
   /// last changed in before the branch, for the report's diff.
   @override
-  Future<Map<String, List<String>>> missing(String pathspec) async {
+  Future<Map<String, List<String>>> missing(GoldenPaths paths) async {
     final byCommit = <String, List<String>>{};
     Future<void> need(String golden, String inPackage, {String? at}) async {
       final commit = await repo.lastCommitOf(golden, at: at);
@@ -217,7 +219,7 @@ final class ActiveSession extends GoldensSession {
       if (!paths.contains(inPackage)) paths.add(inPackage);
     }
 
-    for (final golden in await _tracked(pathspec)) {
+    for (final golden in await _tracked(paths)) {
       final inPackage = repo.location.packagePath(golden);
       if (inPackage == null) continue;
       if (!dirty.contains(golden)) await need(golden, inPackage);
@@ -286,8 +288,8 @@ final class ActiveSession extends GoldensSession {
       .fill((into) => builder.build(commit, into));
 
   @override
-  Future<List<String>> goldens(String pathspec) async => [
-    for (final golden in await _tracked(pathspec))
+  Future<List<String>> goldens(GoldenPaths paths) async => [
+    for (final golden in await _tracked(paths))
       ?repo.location.packagePath(golden),
   ];
 
@@ -297,15 +299,13 @@ final class ActiveSession extends GoldensSession {
     return relative == null ? null : await repo.show(commit, relative);
   }
 
-  // The tracked goldens matching [pathspec], repo-relative, as git asks.
-  Future<List<String>> _tracked(String pathspec) =>
-      repo.trackedFiles(repo.location.pathspec(pathspec));
+  // The tracked goldens matching [paths], repo-relative, as git asks.
+  Future<List<String>> _tracked(GoldenPaths paths) =>
+      repo.trackedFiles(repo.location.pathspecs(paths));
 
   @override
-  Future<List<String>> changedByBranch(String pathspec) async => [
-    for (final path in await repo.workingFiles(
-      repo.location.pathspec(pathspec),
-    ))
+  Future<List<String>> changedByBranch(GoldenPaths paths) async => [
+    for (final path in await repo.workingFiles(repo.location.pathspecs(paths)))
       if (changed.contains(path)) ?repo.location.packagePath(path),
   ]..sort();
 }

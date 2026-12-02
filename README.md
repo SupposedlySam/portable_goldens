@@ -68,7 +68,7 @@ What follows from that:
 
 ```yaml
 dev_dependencies:
-  portable_goldens: ^0.2.0
+  portable_goldens: ^0.3.0
 ```
 
 ```dart
@@ -144,6 +144,31 @@ too narrow a marker leaves a golden unbuilt, and the test fails saying it was no
 naming this key. The markers are read like the setup steps, from the pubspec as it is now, and
 they are part of the baseline's name in the cache in the same way, so a build that ran without a
 marker is never read as one that ran with it.
+
+### Extra test runs
+
+A build runs its test files once, as `flutter test` runs them by default. A golden that default
+run leaves out, such as one in a test tagged and skipped unless asked for, is never written. List
+the arguments of each further run in your `pubspec.yaml`:
+
+```yaml
+portable_goldens:
+  extra_test_runs:
+    - [--run-skipped, --tags, goldenDevices]
+```
+
+Each run is `flutter test --update-goldens <its arguments> <the same files>`, after the default
+run and in the order listed. A run that exits non-zero fails the build, naming its arguments. The
+runs are read like the setup steps, and are part of the baseline's name in the cache in the same
+way, in order, since a later run may write over an earlier one's png.
+
+### Png fixtures under `test/`
+
+Before its runs, a build deletes every png under the commit's `test/` folder, so that each golden
+a test draws is written whatever its comparator does with an unchanged one. A test that reads a
+png under `test/` as input (an image it decodes, say) then fails in the build, and its goldens
+fail naming the build's command. Keep such inputs outside `test/`, in `assets/` say: a png
+elsewhere is left alone.
 
 ## Day to day
 
@@ -265,9 +290,18 @@ one rebuild, never a wrong result.
 
 ### Options every command takes
 
-`prepare`, `report` and `verify` take `--goldens <pathspec>` (or `--goldens=<pathspec>`), a git
-pathspec relative to the package. The default is `**/goldens/**/*.png`. Run them from the
-package's root. Every command takes `--help`, which prints its usage. An option a command does
+`prepare`, `report` and `verify` take `--goldens <glob>` (or `--goldens=<glob>`): which pngs are
+goldens, as a git pathspec glob relative to the package. The default is `**/goldens/**/*.png`.
+Give it more than once to name more. A value written `:!<glob>` (or `:^<glob>`) or
+`:(exclude)<glob>` leaves out the pngs it matches, and excludes alone leave them out of the
+default:
+
+```sh
+# Not the goldens only Linux renders, nor the old ones kept for comparison
+dart run portable_goldens:prepare --goldens ':!**/linux/**' --goldens ':!test/golden/backcompat/**'
+```
+
+Other pathspec magic, such as `:(icase)`, exits 64. Run the commands from the package's root. Every command takes `--help`, which prints its usage. An option a command does
 not take exits 64, with the usage, as does a value it cannot use (`--older-than 0`, say). Inside a
 baseline build every command refuses and exits 1, since it would build from within a build.
 
@@ -445,11 +479,14 @@ Set `PORTABLE_GOLDENS_CACHE` to put it somewhere else. The layout:
 ```
 
 The unit is the package's folder in its repository (`root` at the top), so two packages of one
-monorepo never fill each other's folder. A package with [setup steps](#generated-code-setup-steps)
-or [golden test markers](#golden-test-markers) adds a hash of them (`root@<16 hex digits>`), so
-baselines built with other steps or markers, or with none, are never read. `prune` reclaims the space of baselines nobody needs; the modification times of
-`manifest.json` and `.complete` are when they were last used, which is what it goes by. Deleting
-any of it by hand is safe too, and costs a rebuild.
+monorepo never fill each other's folder. A package with [setup steps](#generated-code-setup-steps),
+[golden test markers](#golden-test-markers) or [extra test runs](#extra-test-runs) adds a hash
+of them (`root@<16 hex digits>`), so baselines built with others, or with none, are never read.
+`.complete` also records the format of the build that wrote the folder, and a folder from an
+older format is rebuilt in place: 0.3.0 rebuilds every baseline once. `prune` reclaims the space
+of baselines nobody needs; the modification times of `manifest.json` and `.complete` are when
+they were last used, which is what it goes by. Deleting any of it by hand is safe too, and costs
+a rebuild.
 
 ### Building a baseline
 
@@ -468,12 +505,14 @@ The first golden that needs a commit's baselines builds all of them at once:
    - **Submodules.** When the commit has a `.gitmodules`, run
      `git submodule update --init --recursive` in the checkout. Each submodule is cloned from its
      URL; a failure is a build failure naming that step.
-3. Run `flutter pub get`, then each [setup step](#generated-code-setup-steps), then
-   `flutter test --update-goldens <files>` in the package, with the same SDK as the test. The
-   files are the commit's own test files whose source contains `matchesGoldenFile` or a
+3. Run `flutter pub get`, then each [setup step](#generated-code-setup-steps), then delete the
+   pngs under `test/` ([Png fixtures under `test/`](#png-fixtures-under-test)), then
+   `flutter test --update-goldens <files>` in the package, with the same SDK as the test, and
+   then each of the [extra test runs](#extra-test-runs). The files are the commit's own test
+   files whose source contains `matchesGoldenFile` or a
    [golden test marker](#golden-test-markers), or all of `test/` when none does.
-4. Keep every png the run wrote, judged by mtime. The images checked out from git are never taken
-   for renders. A golden the run did not write is a failure.
+4. Keep every png the runs wrote, judged by mtime. The images checked out from git are never
+   taken for renders. A golden the runs did not write is a failure.
 5. Remove the worktree.
 
 The child run has `PORTABLE_GOLDENS_CHILD=1` set and `FLUTTER_TEST` unset, so it compares with the
@@ -587,6 +626,8 @@ earlier run left, so a golden fixed or deleted since is not listed. A run is tol
 - **Setup steps are today's, not the commit's.** They come from the pubspec on disk, so a commit
   whose generator was different (a renamed script, a `build_runner` it did not depend on yet) may
   fail to build with them. Its goldens then fail with the step and its output.
+- **A png a test reads as input must live outside `test/`.** A build deletes the pngs under
+  `test/` before its runs ([Png fixtures under `test/`](#png-fixtures-under-test)).
 - **A submodule is cloned again for every build** from its URL, so a build needs that URL to be
   reachable, and costs the clone.
 - **Nothing prunes for you.** The cache grows until `prune` is run. It judges a commit gone only

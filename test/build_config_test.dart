@@ -84,6 +84,36 @@ portable_goldens:
     });
   });
 
+  group('reads extra test runs', () {
+    test('in order, each its own arguments, as written', () {
+      final config = parse('''
+portable_goldens:
+  extra_test_runs:
+    - [--run-skipped, --tags, goldenDevices]
+    - - --tags
+      - "a b"
+''');
+
+      expect(config.extraTestRuns, [
+        ['--run-skipped', '--tags', 'goldenDevices'],
+        ['--tags', 'a b'],
+      ]);
+      expect(config.setup.isEmpty, isTrue);
+      expect(config.goldenTestMarkers, isEmpty);
+    });
+
+    test('none when the pubspec lists none', () {
+      for (final yaml in [
+        'name: app',
+        'portable_goldens:\n  setup: [make gen]\n',
+        'portable_goldens:\n  extra_test_runs:\n',
+        'portable_goldens:\n  extra_test_runs: []\n',
+      ]) {
+        expect(parse(yaml).extraTestRuns, isEmpty, reason: yaml);
+      }
+    });
+  });
+
   group('reads the pubspec', () {
     test('none when the package has no pubspec', () {
       final dir = Directory.systemTemp.createTempSync('build_config');
@@ -130,12 +160,12 @@ portable_goldens:
     });
 
     test('a misspelled key, which would otherwise build without it', () {
-      for (final key in ['setpu', 'golden_test_marker']) {
+      for (final key in ['setpu', 'golden_test_marker', 'test_runs']) {
         expect(
           () => parse('portable_goldens:\n  $key:\n    - make gen\n'),
           failsWith(
             'has `$key`; the keys it takes are `setup` and '
-            '`golden_test_markers`',
+            '`golden_test_markers` and `extra_test_runs`',
           ),
           reason: key,
         );
@@ -190,6 +220,52 @@ portable_goldens:
             '$shown',
           ),
           reason: marker,
+        );
+      }
+    });
+
+    test('runs that are not a list', () {
+      expect(
+        () => parse('portable_goldens:\n  extra_test_runs: --tags\n'),
+        failsWith(
+          '`portable_goldens.extra_test_runs` is not a list of argument lists',
+        ),
+      );
+    });
+
+    test('a run that is not a list of arguments, or is empty, which would '
+        'run the default again', () {
+      for (final (run, shown) in [
+        ('--tags slow', '"--tags slow"'),
+        ('[]', '"[]"'),
+        ('{tags: slow}', '"{tags: slow}"'),
+      ]) {
+        expect(
+          () => parse(
+            'portable_goldens:\n  extra_test_runs:\n'
+            '    - [--tags, a]\n    - $run\n',
+          ),
+          failsWith(
+            '`portable_goldens.extra_test_runs` item 2 is not a list of '
+            'arguments: $shown',
+          ),
+          reason: run,
+        );
+      }
+    });
+
+    test('an argument that is not a string, or is blank', () {
+      for (final (argument, shown) in [('42', '"42"'), ('" "', '" "')]) {
+        expect(
+          () => parse(
+            'portable_goldens:\n  extra_test_runs:\n'
+            '    - [--tags, a]\n    - [--tags, $argument]\n',
+          ),
+          failsWith(
+            '`portable_goldens.extra_test_runs` item 2 has argument 2 that '
+            'is not one: $shown',
+          ),
+          reason: argument,
         );
       }
     });
@@ -252,6 +328,36 @@ portable_goldens:
       for (final unit in units.skip(1)) {
         expect(unit, matches(RegExp(r'^root@[0-9a-f]{16}$')));
       }
+    });
+
+    test('with markers alone, by the hash 0.2.0 gave them', () {
+      expect(
+        const BuildConfig(goldenTestMarkers: ['goldenTest']).unitOf('root'),
+        'root@${shortHash(jsonEncode({
+          'setup': <String>[],
+          'golden_test_markers': ['goldenTest'],
+        }))}',
+      );
+    });
+
+    test('apart from every other set of extra runs, in whatever order: a '
+        'later run may write over an earlier one', () {
+      const tags = ['--tags', 'a'];
+      const skipped = ['--run-skipped'];
+      final units = {
+        BuildConfig.none.unitOf('root'),
+        const BuildConfig(extraTestRuns: [tags]).unitOf('root'),
+        const BuildConfig(extraTestRuns: [skipped]).unitOf('root'),
+        const BuildConfig(extraTestRuns: [tags, skipped]).unitOf('root'),
+        const BuildConfig(extraTestRuns: [skipped, tags]).unitOf('root'),
+        const BuildConfig(
+          extraTestRuns: [tags],
+          goldenTestMarkers: ['goldenTest'],
+        ).unitOf('root'),
+        const BuildConfig(goldenTestMarkers: ['goldenTest']).unitOf('root'),
+      };
+
+      expect(units, hasLength(7));
     });
 
     test('the same whatever the order of the markers, or a repeat', () {

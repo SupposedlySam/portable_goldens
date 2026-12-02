@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portable_goldens/baselines.dart';
+import 'package:portable_goldens/src/store/completion_marker.dart';
 
 import 'support/repo.dart';
 
@@ -139,6 +140,30 @@ void main() {
     File('$dir/.complete').writeAsStringSync('{"files": [');
     expect(store.at('c0ffee', 'root').isComplete, isFalse);
     expect(store.at('c0ffee', 'root').baseline('test/goldens/a.png'), isNull);
+  });
+
+  test('a build of an older format is not read, and the next fill builds '
+      'again in its place', () async {
+    final store = BaselineStore.open(cache.path, fakeKey());
+    final baselines = store.at('c0ffee', 'root');
+    await baselines.fill(render);
+    final marker = File('${baselines.dir.path}/.complete');
+    final written = jsonDecode(marker.readAsStringSync()) as Map;
+    expect(written['format'], CompletionMarker.format);
+    // As 0.2.0 wrote it, before markers had a format.
+    marker.writeAsStringSync(jsonEncode({...written}..remove('format')));
+    expect(baselines.isComplete, isFalse);
+    expect(baselines.baseline('test/goldens/a.png'), isNull);
+
+    var builds = 0;
+    await baselines.fill((into) {
+      builds++;
+      return render(into);
+    });
+
+    expect(builds, 1);
+    expect(baselines.isComplete, isTrue);
+    expect(baselines.baseline('test/goldens/a.png'), isNotNull);
   });
 
   test('what a killed build left behind is swept by the next build', () async {

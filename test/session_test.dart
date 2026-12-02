@@ -281,7 +281,10 @@ void main() {
           baseline,
           isA<MachineBaseline>().having((m) => m.commit, 'commit', branchPoint),
         );
-        expect(await goldens.changedByBranch('**/goldens/**/*.png'), isEmpty);
+        expect(
+          await goldens.changedByBranch(GoldenPaths.conventional),
+          isEmpty,
+        );
         expect(await goldens.branchChange('test/goldens/b.png'), isNull);
       },
     );
@@ -300,7 +303,10 @@ void main() {
         final goldens = session(FakeFlutter());
 
         expect(await goldens.base, fresh);
-        expect(await goldens.changedByBranch('**/goldens/**/*.png'), isEmpty);
+        expect(
+          await goldens.changedByBranch(GoldenPaths.conventional),
+          isEmpty,
+        );
       },
     );
   });
@@ -356,6 +362,154 @@ void main() {
         ),
       ),
     );
+  });
+
+  group("a build deletes the commit's pngs under test/ before its tests", () {
+    // A comparator that keeps a png it renders the same left the committed
+    // one untouched, and the build did not take it (portable_goldens#2).
+    test('so a comparator that keeps an unchanged png still writes it, and '
+        'it is a baseline', () async {
+      final head = await repo.git(['rev-parse', 'HEAD']);
+      final flutter = FakeFlutter(
+        keepsUnchanged: true,
+        // This machine draws a.png as committed, and b.png otherwise.
+        draw: (golden, commit) => utf8.encode(
+          golden.endsWith('a.png') ? 'committed a' : 'drawn b at $commit',
+        ),
+      );
+      final goldens = session(flutter);
+
+      final a = await goldens.baselineFor('test/goldens/a.png');
+      final b = await goldens.baselineFor('test/goldens/b.png');
+
+      expect(a, isA<MachineBaseline>().having((m) => m.commit, 'commit', head));
+      expect((a as MachineBaseline).file.readAsStringSync(), 'committed a');
+      expect(
+        (b as MachineBaseline).file.readAsStringSync(),
+        'drawn b at $head',
+      );
+      expect(flutter.testRuns, hasLength(1));
+    });
+
+    test('and no other png, which may be what a test reads', () async {
+      repo
+        ..write('assets/logo.png', 'an asset')
+        ..write('test/goldens/a.png', 'committed a, again');
+      await repo.commit('an asset');
+      final seen = <String, bool>{};
+      final flutter = FakeFlutter(
+        onFlutter: (arguments, folder) {
+          if (arguments.first != 'test') return;
+          for (final path in ['assets/logo.png', 'test/goldens/a.png']) {
+            seen[path] = File('$folder$path').existsSync();
+          }
+        },
+      );
+
+      await session(flutter).baselineFor('test/goldens/a.png');
+
+      expect(seen, {'assets/logo.png': true, 'test/goldens/a.png': false});
+    });
+
+    test('which a failed run says, since a test that reads one fails there, '
+        'and the command shows', () async {
+      await expectLater(
+        session(FakeFlutter(testExitCode: 1)).baselineFor('test/goldens/a.png'),
+        throwsA(
+          isA<BuildFailure>()
+              .having(
+                (f) => f.message,
+                'message',
+                contains("deletes the commit's pngs under test/ first"),
+              )
+              .having(
+                (f) => f.command,
+                'command',
+                contains('&& ${Shell.current.deletePngsCommand('test')} && '),
+              ),
+        ),
+      );
+    });
+  });
+
+  group("the package's extra test runs", () {
+    void configure(String runs) => repo.write(
+      'pubspec.yaml',
+      'name: app\nportable_goldens:\n  extra_test_runs:\n$runs',
+    );
+
+    test('run after the default one, in order, on the same files, and what '
+        'each writes is a baseline', () async {
+      configure(
+        '    - [--run-skipped, --tags, goldenDevices]\n'
+        '    - [--tags, slow]\n',
+      );
+      final flutter = FakeFlutter(
+        onFlutter: (arguments, folder) {
+          // Only the tagged run draws b.png, as a skipped test would.
+          final file = File('${folder}test/goldens/b.png');
+          if (arguments.contains('goldenDevices')) {
+            file
+              ..createSync(recursive: true)
+              ..writeAsStringSync('drawn by the tagged run');
+          }
+        },
+        renders: ['test/goldens/a.png'],
+      );
+
+      final b = await session(flutter).baselineFor('test/goldens/b.png');
+
+      expect(
+        [for (final run in flutter.testRuns) run.args],
+        [
+          ['test', '--update-goldens', 'test/a_test.dart'],
+          [
+            'test',
+            '--update-goldens',
+            '--run-skipped',
+            '--tags',
+            'goldenDevices',
+            'test/a_test.dart',
+          ],
+          ['test', '--update-goldens', '--tags', 'slow', 'test/a_test.dart'],
+        ],
+      );
+      expect(
+        (b as MachineBaseline).file.path,
+        contains(
+          '/${const BuildConfig(extraTestRuns: [
+            ['--run-skipped', '--tags', 'goldenDevices'],
+            ['--tags', 'slow'],
+          ]).unitOf('root')}/',
+        ),
+      );
+    });
+
+    test('a run that fails fails the build, naming its arguments', () async {
+      configure('    - [--tags, slow]\n');
+      final flutter = FakeFlutter(
+        testExitCodeOf: (arguments) => arguments.contains('slow') ? 1 : null,
+      );
+
+      await expectLater(
+        session(flutter).baselineFor('test/goldens/a.png'),
+        throwsA(
+          isA<BuildFailure>()
+              .having(
+                (f) => f.message,
+                'message',
+                startsWith(
+                  '`flutter test` with --update-goldens --tags slow exited 1',
+                ),
+              )
+              .having(
+                (f) => f.command,
+                'command',
+                contains('test --update-goldens --tags slow test/a_test.dart'),
+              ),
+        ),
+      );
+    });
   });
 
   group('a checkout gets what a worktree leaves out', () {
@@ -543,10 +697,10 @@ void main() {
       runProcess: FakeFlutter().call,
     );
 
-    expect(await goldens.goldens('**/goldens/**/*.png'), [
+    expect(await goldens.goldens(GoldenPaths.conventional), [
       'test/goldens/c.png',
     ]);
-    expect(await goldens.missing('**/goldens/**/*.png'), {
+    expect(await goldens.missing(GoldenPaths.conventional), {
       head: ['test/goldens/c.png'],
     });
     expect(
@@ -664,11 +818,11 @@ void main() {
       final head = await repo.git(['rev-parse', 'HEAD']);
       final goldens = session(FakeFlutter());
 
-      expect(await goldens.missing('**/goldens/**/*.png'), {
+      expect(await goldens.missing(GoldenPaths.conventional), {
         head: ['test/goldens/a.png', 'test/goldens/b.png'],
       });
       await goldens.build(head);
-      expect(await goldens.missing('**/goldens/**/*.png'), isEmpty);
+      expect(await goldens.missing(GoldenPaths.conventional), isEmpty);
     },
   );
 

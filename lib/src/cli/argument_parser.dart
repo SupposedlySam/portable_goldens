@@ -35,8 +35,10 @@ final class UsageError extends ParseOutcome {
 /// Hand-rolled because `package:args` would be a dependency of every test
 /// process that uses the comparator, for a few commands with a few options.
 /// It takes `--name value`, `--name=value` and `--flag`, and nothing
-/// positional; a value its option checks ([ValueOption.check]) and finds
-/// wrong is a usage error. It never exits, it says what it found.
+/// positional. A value given twice is a usage error unless its option is
+/// [ValueOption.repeatable], and so is a value its option checks
+/// ([ValueOption.check]) and finds wrong. It never exits: it says what it
+/// found.
 final class ArgumentParser {
   /// A parser for [options].
   const new(this.options);
@@ -49,7 +51,7 @@ final class ArgumentParser {
     if (args.any((arg) => arg == '--help' || arg == '-h')) {
       return const HelpRequested();
     }
-    final values = <String, String>{};
+    final values = <String, List<String>>{};
     final flags = <String>{};
     for (var i = 0; i < args.length; i++) {
       final arg = args[i];
@@ -64,7 +66,7 @@ final class ArgumentParser {
           return UsageError('--$name takes no value');
         case FlagOption():
           flags.add(name);
-        case ValueOption() when values.containsKey(name):
+        case ValueOption(repeatable: false) when values.containsKey(name):
           return UsageError('--$name is given twice');
         case ValueOption() when inline != null && inline.isEmpty:
           return UsageError('--$name needs a value');
@@ -75,7 +77,7 @@ final class ArgumentParser {
           if (option.problemWith(value) case final problem?) {
             return UsageError('--$name $problem, not "$value"');
           }
-          values[name] = value;
+          (values[name] ??= []).add(value);
       }
     }
     return Parsed(ParsedArguments(values: values, flags: flags));

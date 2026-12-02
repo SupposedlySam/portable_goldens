@@ -71,6 +71,13 @@ enum Shell {
     windows => 'set "PATH=$folder;%PATH%"',
   };
 
+  /// The command line that deletes every png below [folder], relative to
+  /// the folder it runs in: for a build's command, as above.
+  String deletePngsCommand(String folder) => switch (this) {
+    posix => 'find $folder -name "*.png" -delete',
+    windows => 'del /s /q $folder\\*.png',
+  };
+
   /// [environment], with [folder] first on its `PATH`.
   ///
   /// On Windows the variable is `Path` as often as `PATH`, and names are not

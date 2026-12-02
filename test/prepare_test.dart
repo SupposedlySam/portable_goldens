@@ -21,13 +21,16 @@ void main() {
     cache.deleteSync(recursive: true);
   });
 
-  Future<(int, String, String)> run(FakeFlutter flutter) async {
+  Future<(int, String, String)> run(
+    FakeFlutter flutter, {
+    List<String> args = const [],
+  }) async {
     final out = StringBuffer();
     final err = StringBuffer();
     const environment = {'FLUTTER_ROOT': '/fake/flutter'};
     final code = await runPortableGoldens(
       'prepare',
-      const [],
+      args,
       context: CommandContext(
         packageDir: repo.dir,
         out: out,
@@ -54,6 +57,52 @@ void main() {
       expect(out, contains('2 goldens: every baseline is in place.'));
     },
   );
+
+  test('--goldens given more than once: an include, and excludes that leave '
+      'out goldens no build writes', () async {
+    repo
+      ..write('test/goldens/linux/c.png', 'committed c')
+      ..write('test/golden/d.png', 'committed d');
+    await repo.commit('a golden only Linux renders, and one outside goldens/');
+
+    final (code, out, err) = await run(
+      FakeFlutter(renders: ['test/goldens/a.png', 'test/golden/d.png']),
+      args: [
+        '--goldens=:!**/b.png',
+        '--goldens',
+        ':(exclude)**/linux/**',
+        '--goldens',
+        'test/golden/*.png',
+      ],
+    );
+
+    expect(code, 0, reason: err);
+    expect(out, contains('1 golden: every baseline is in place.'));
+  });
+
+  test('an exclude alone subtracts from the default goldens', () async {
+    final (code, out, err) = await run(
+      FakeFlutter(renders: ['test/goldens/a.png']),
+      args: ['--goldens', ':!**/b.png'],
+    );
+
+    expect(code, 0, reason: err);
+    expect(out, contains('1 golden: every baseline is in place.'));
+  });
+
+  test('other pathspec magic in --goldens is a usage error, and builds '
+      'nothing', () async {
+    final flutter = FakeFlutter();
+
+    final (code, _, err) = await run(
+      flutter,
+      args: ['--goldens', ':(icase)**/*.PNG'],
+    );
+
+    expect(code, 64);
+    expect(err, contains('--goldens takes a glob'));
+    expect(flutter.testRuns, isEmpty);
+  });
 
   test('a build that passed without writing a golden is a failure, not '
       '"in place"', () async {

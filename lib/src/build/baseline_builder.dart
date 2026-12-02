@@ -60,7 +60,10 @@ final class BaselineBuilder {
   /// The commit's own tests, not this checkout's: the committed png is what
   /// that commit's code drew on the machine that committed it, so the same
   /// code drawn here is what this machine should match. The tests run are
-  /// the files [GoldenTestFiles] finds by the [config]'s markers.
+  /// the files [GoldenTestFiles] finds by the [config]'s markers, once as
+  /// they are and once more with each of its extra test runs' arguments.
+  /// The commit's pngs under `test/` are deleted first, so every golden a
+  /// test draws is written, whatever its comparator keeps.
   ///
   /// The checkout goes beside [into], so a build killed before its cleanup
   /// leaves it where the next build's sweep finds it, and not in the system
@@ -100,10 +103,11 @@ final class BaselineBuilder {
     Directory into,
   ) async {
     final package = checkout.packageDir;
-    final testArgs = [
-      'test',
-      '--update-goldens',
-      ...GoldenTestFiles(package, markers: config.markers).arguments,
+    final files = GoldenTestFiles(package, markers: config.markers).arguments;
+    // The default run, then each extra one, on the same files.
+    final testRuns = [
+      for (final extra in [const <String>[], ...config.extraTestRuns])
+        (extra: extra, args: ['test', '--update-goldens', ...extra, ...files]),
     ];
     final setup = config.setup;
     final flutter = sdk.flutter;
@@ -124,7 +128,8 @@ final class BaselineBuilder {
         shell.firstOnPathCommand(sdk.bin),
         ...setup.commands,
       ],
-      '$flutter ${testArgs.join(' ')}',
+      shell.deletePngsCommand(_goldensFolder),
+      for (final run in testRuns) '$flutter ${run.args.join(' ')}',
     ].join(' && ');
     // The SDK first on the PATH: a setup step's `dart run build_runner`, or
     // a commit's test that starts `dart`, then runs the SDK the key names,
@@ -134,21 +139,25 @@ final class BaselineBuilder {
       ..remove('FLUTTER_TEST')
       ..[childEnvironmentVariable] = '1';
 
-    void check(ProcessResult? result, String what) {
+    void check(ProcessResult? result, String what, {String why = ''}) {
       if (result != null && result.exitCode == 0) return;
       throw BuildFailure(
         commit: commit,
         command: shown,
         message: result == null
             ? '$what could not be started'
-            : '$what exited ${result.exitCode}',
+            : '$what exited ${result.exitCode}$why',
         output: result == null
             ? ''
             : tailOf('${result.stdout}\n${result.stderr}'),
       );
     }
 
-    Future<void> step(List<String> args, String what) async => check(
+    Future<void> step(
+      List<String> args,
+      String what, {
+      String why = '',
+    }) async => check(
       await _run(
         flutter,
         args,
@@ -157,6 +166,7 @@ final class BaselineBuilder {
         includeParentEnvironment: false,
       ),
       '`flutter ${args.first}` $what',
+      why: why,
     );
 
     if (submodules) {
@@ -177,9 +187,24 @@ final class BaselineBuilder {
         'setup step `$command` (from `$configKey: setup:` in pubspec.yaml)',
       );
     }
+    // A comparator may keep a png it renders the same, to spare the
+    // encoder's churn; a commit from before this package was adopted
+    // installs its own, so the child cannot swap it. Kept, the png would be
+    // untouched, and so not taken (#2). With none there, every comparator's
+    // update writes. Only under `test/`, where the test files' goldens are:
+    // a png elsewhere is the package's own, such as an asset.
+    _deletePngs(Directory('$package$_goldensFolder'));
     final before = PngSnapshot.of(package);
-    await step(testArgs, 'with --update-goldens');
-    // What the run wrote, and only that: a png that was in the checkout and
+    for (final run in testRuns) {
+      await step(
+        run.args,
+        ['with --update-goldens', ...run.extra].join(' '),
+        why:
+            ". The build deletes the commit's pngs under $_goldensFolder/ "
+            'first, so a test that reads one as input fails here',
+      );
+    }
+    // What the runs wrote, and only that: a png that was in the checkout and
     // is untouched is the other machine's image, not a render of this one.
     final written = PngSnapshot.of(package).writtenSince(before);
     for (final path in written) {
@@ -188,5 +213,15 @@ final class BaselineBuilder {
       File('$package$path').copySync(copy.path);
     }
     return Built(written, shown);
+  }
+
+  // The package's folder of test files, whose pngs the build deletes.
+  static const _goldensFolder = 'test';
+
+  static void _deletePngs(Directory folder) {
+    if (!folder.existsSync()) return;
+    for (final entity in folder.listSync(recursive: true, followLinks: false)) {
+      if (entity is File && entity.path.endsWith('.png')) entity.deleteSync();
+    }
   }
 }
