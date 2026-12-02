@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:portable_goldens/src/git/committed_file.dart';
@@ -41,8 +42,12 @@ final class GitRepo {
   final ProcessRunner _run;
 
   /// Runs git in the top level; null when git could not be started.
-  Future<ProcessResult?> result(List<String> args) =>
-      _start(_run, args, location.topLevel);
+  ///
+  /// Its output is read in [stdoutEncoding], the system's by default.
+  Future<ProcessResult?> result(
+    List<String> args, {
+    Encoding stdoutEncoding = systemEncoding,
+  }) => _start(_run, args, location.topLevel, stdoutEncoding: stdoutEncoding);
 
   /// Runs git in the top level and returns its trimmed output; null when git
   /// failed or could not be started.
@@ -73,9 +78,11 @@ final class GitRepo {
   /// side that changed it (measured, git 2.50). A root commit lists all of
   /// its paths (`--root`). Deletions are left out: a path gone at [commit]
   /// has nothing to build. `-z`, so a path with spaces or non-ASCII
-  /// characters is not quoted.
+  /// characters is not quoted, and read as UTF-8, which is what git writes
+  /// a path in: in the system's encoding, Windows read `é` as `Ã©` (CI,
+  /// 2026-12-02), and the golden then matched no path the build wrote.
   Future<List<String>?> changedIn(String commit) async {
-    final result = await this.result([
+    final result = await this.result(stdoutEncoding: utf8, [
       'diff-tree',
       '-r',
       '-c',
@@ -214,10 +221,16 @@ final class GitRepo {
 Future<ProcessResult?> _start(
   ProcessRunner run,
   List<String> args,
-  String dir,
-) async {
+  String dir, {
+  Encoding stdoutEncoding = systemEncoding,
+}) async {
   try {
-    return await run('git', args, workingDirectory: dir);
+    return await run(
+      'git',
+      args,
+      workingDirectory: dir,
+      stdoutEncoding: stdoutEncoding,
+    );
   } on ProcessException {
     return null;
   }

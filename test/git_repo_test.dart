@@ -156,6 +156,38 @@ void main() {
   });
 
   group('changedIn', () {
+    test('reads the paths git writes as UTF-8, whatever the system encoding '
+        'is', () async {
+      // On Windows the system encoding read `é` as `Ã©` (CI, 2026-12-02);
+      // elsewhere it is UTF-8 already, so the encoding asked for is checked.
+      final asked = <Encoding?>[];
+      final recording = (await GitRepo.open(
+        repo.dir,
+        runProcess:
+            (
+              executable,
+              arguments, {
+              workingDirectory,
+              environment,
+              includeParentEnvironment = true,
+              stdoutEncoding = systemEncoding,
+            }) {
+              if (arguments.contains('diff-tree')) asked.add(stdoutEncoding);
+              return testGit(
+                executable,
+                arguments,
+                workingDirectory: workingDirectory,
+                environment: environment,
+                includeParentEnvironment: includeParentEnvironment,
+                stdoutEncoding: stdoutEncoding,
+              );
+            },
+      ))!;
+
+      expect(await recording.changedIn('HEAD'), isNotEmpty);
+      expect(asked, [utf8]);
+    });
+
     test('lists what a commit added or modified, deletions left out, and '
         'all of a root commit', () async {
       final root = await repo.git(['rev-list', '--max-parents=0', 'HEAD']);
