@@ -35,6 +35,9 @@
 # after the failure is recorded. A new run, and `prepare`, try it again. Its
 # setup step counts the builds in a log outside the repository.
 #
+# A golden whose name has a non-ASCII letter (`dot_é.png`, #9) is listed,
+# built and verified under its own name, which git quotes unless asked not to.
+#
 # What it does not cover: a second machine (the cross-machine claim is the
 # key's, and needs two machines), submodules, a shallow clone, and an LFS
 # object that has to be downloaded.
@@ -268,6 +271,25 @@ if dart run portable_goldens:prepare > /dev/null 2>&1; then
 fi
 [[ "$(attempted)" == 3 ]] || fail "prepare did not build again ($(attempted))"
 git reset --quiet --hard "$reverted"
+
+step 'A golden whose name has a non-ASCII letter is named as it is (#9)'
+sed "s#goldens/dot.png#goldens/dot_é.png#; s#'a dot'#'a dot, é'#" \
+  test/dot_test.dart > test/dot_accent_test.dart
+flutter test --update-goldens test/dot_accent_test.dart > /dev/null ||
+  fail 'flutter test --update-goldens, dot_é'
+git add -A
+git commit --quiet -m 'a golden named dot_é'
+dart run portable_goldens:verify --all > "$work/accent.txt" 2>&1 ||
+  { cat "$work/accent.txt"; fail 'verify --all failed a golden named dot_é'; }
+cat "$work/accent.txt"
+# Matched without the letter itself: on Windows the Dart tools may write it
+# in the console's code page. Quoted, git's way, the name starts with `"`.
+grep -Eq 'verified +test/goldens/dot_[^ "]{1,2}\.png ' "$work/accent.txt" ||
+  fail 'verify --all did not verify dot_é.png under its own name'
+compgen -G "$cache/*/$(git rev-parse HEAD)/root@*/test/goldens/dot_*.png" > /dev/null ||
+  fail 'no baseline of dot_é.png was built'
+flutter test test/dot_accent_test.dart > "$work/accent_test.txt" 2>&1 ||
+  { cat "$work/accent_test.txt"; fail 'flutter test failed dot_é.png'; }
 
 step 'prune --dry-run, then prune'
 dart run portable_goldens:prune --dry-run || fail 'prune --dry-run'

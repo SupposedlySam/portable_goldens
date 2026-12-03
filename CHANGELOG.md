@@ -1,3 +1,16 @@
+## 0.6.3
+
+A golden whose path has a non-ASCII letter, such as `test/goldens/é.png`, is named as it is.
+([#9](https://github.com/SupposedlySam/portable_goldens/issues/9))
+
+- git quotes such a path in what it lists, by its default `core.quotePath`: `é.png` came back as
+  `"\303\251.png"`, which names no file. `prepare`, `report` and `verify` then left the golden
+  out or reported it as having no commit, and a branch that changed it did not list it. Every
+  listing now asks git for paths as they are (`-z`).
+- Everything git writes is read as UTF-8, which is what it writes, on Windows too. In the
+  system's encoding, a repository in a folder such as `C:\Users\José` had a top level that did
+  not exist.
+
 ## 0.6.2
 
 A commit whose baseline build failed is built once per `flutter test` run, not once per test file.

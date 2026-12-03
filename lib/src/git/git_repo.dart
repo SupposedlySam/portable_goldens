@@ -7,6 +7,17 @@ import 'package:portable_goldens/src/git/path_style.dart';
 import 'package:portable_goldens/src/git/restore.dart';
 import 'package:portable_goldens/src/process/process_runner.dart';
 
+/// What git writes its output in: UTF-8, on every OS.
+///
+/// Git writes a path as the bytes it stores, which are UTF-8, and Git for
+/// Windows too. Read in the system's encoding instead, Windows took `é` for
+/// `Ã©` (CI, 2026-12-02): a golden then matched no path, and a repository
+/// under `C:\Users\José` had a top level that does not exist (#9). A byte
+/// that is not UTF-8, such as a Latin-1 file name on Linux, is read as U+FFFD
+/// rather than failing every question: that path matches nothing, and the
+/// rest still answer.
+const gitOutput = Utf8Codec(allowMalformed: true);
+
 /// Every question this package asks git, for one package in one repository.
 ///
 /// Paths in and out are relative to the repository's top level, with `/`;
@@ -44,10 +55,10 @@ final class GitRepo {
 
   /// Runs git in the top level; null when git could not be started.
   ///
-  /// Its output is read in [stdoutEncoding], the system's by default.
+  /// Its output is read in [stdoutEncoding], [gitOutput] by default.
   Future<ProcessResult?> result(
     List<String> args, {
-    Encoding stdoutEncoding = systemEncoding,
+    Encoding stdoutEncoding = gitOutput,
   }) => _start(_run, args, location.topLevel, stdoutEncoding: stdoutEncoding);
 
   /// Runs git in the top level and returns its trimmed output; null when git
@@ -78,29 +89,19 @@ final class GitRepo {
   /// a merge; a clean merge lists none, since `git log -- <path>` follows the
   /// side that changed it (measured, git 2.50). A root commit lists all of
   /// its paths (`--root`). Deletions are left out: a path gone at [commit]
-  /// has nothing to build. `-z`, so a path with spaces or non-ASCII
-  /// characters is not quoted, and read as UTF-8, which is what git writes
-  /// a path in: in the system's encoding, Windows read `é` as `Ã©` (CI,
-  /// 2026-12-02), and the golden then matched no path the build wrote.
-  Future<List<String>?> changedIn(String commit) async {
-    final result = await this.result(stdoutEncoding: utf8, [
-      'diff-tree',
-      '-r',
-      '-c',
-      '-z',
-      '--root',
-      '--no-commit-id',
-      '--no-renames',
-      '--name-only',
-      '--diff-filter=d',
-      commit,
-    ]);
-    if (result == null || result.exitCode != 0) return null;
-    return [
-      for (final path in (result.stdout as String).split('\x00'))
-        if (path.isNotEmpty) path,
-    ];
-  }
+  /// has nothing to build.
+  Future<List<String>?> changedIn(String commit) => _paths([
+    'diff-tree',
+    '-r',
+    '-c',
+    '-z',
+    '--root',
+    '--no-commit-id',
+    '--no-renames',
+    '--name-only',
+    '--diff-filter=d',
+    commit,
+  ]);
 
   /// The commits that changed [path] up to HEAD, newest first, each with
   /// the blob it left there (null: it deleted the path); null when git
@@ -218,17 +219,18 @@ final class GitRepo {
   /// The paths whose working-tree content differs from [base]: committed on
   /// this branch, staged, unstaged, or new and not ignored.
   Future<Set<String>> changedSince(String base) async => {
-    ..._lines(await run(['diff', '--name-only', '--no-renames', base, '--'])),
-    ..._lines(await run(['ls-files', '--others', '--exclude-standard'])),
+    ...?await _paths(['diff', '-z', '--name-only', '--no-renames', base, '--']),
+    ...?await _paths(['ls-files', '-z', '--others', '--exclude-standard']),
   };
 
   /// The tracked files [pathspecs] match, from the top level.
   Future<List<String>> trackedFiles(Pathspecs pathspecs) =>
-      _matching(const ['ls-files'], pathspecs);
+      _matching(const ['ls-files', '-z'], pathspecs);
 
   /// The tracked and the untracked, unignored files [pathspecs] match.
   Future<List<String>> workingFiles(Pathspecs pathspecs) => _matching(const [
     'ls-files',
+    '-z',
     '--cached',
     '--others',
     '--exclude-standard',
@@ -249,14 +251,30 @@ final class GitRepo {
     Pathspecs pathspecs,
   ) async {
     final (:including, :excluding) = pathspecs;
-    final files = _lines(await run([...listing, '--', ...including]));
+    final files = await _paths([...listing, '--', ...including]) ?? [];
     if (excluding.isEmpty) return files;
     final excluded = {
-      ..._lines(await run([...listing, '--', ...excluding])),
+      ...?await _paths([...listing, '--', ...excluding]),
     };
     return [
       for (final file in files)
         if (!excluded.contains(file)) file,
+    ];
+  }
+
+  // The paths a listing run with `-z` writes, or null when git failed.
+  //
+  // `-z` ends each path with NUL and writes it as it is. Without it, git
+  // quotes a path with a non-ASCII character, octal-escaped, by its default
+  // `core.quotePath`: `é.png` is listed as `"\303\251.png"`, which names no
+  // file (#9). A path with a newline in it is quoted even with
+  // `core.quotePath` off; `-z` covers that too.
+  Future<List<String>?> _paths(List<String> args) async {
+    final result = await this.result(args);
+    if (result == null || result.exitCode != 0) return null;
+    return [
+      for (final path in (result.stdout as String).split('\x00'))
+        if (path.isNotEmpty) path,
     ];
   }
 }
@@ -265,7 +283,7 @@ Future<ProcessResult?> _start(
   ProcessRunner run,
   List<String> args,
   String dir, {
-  Encoding stdoutEncoding = systemEncoding,
+  Encoding stdoutEncoding = gitOutput,
 }) async {
   try {
     return await run(

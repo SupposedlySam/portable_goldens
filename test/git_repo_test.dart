@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portable_goldens/baselines.dart';
+import 'package:portable_goldens/src/git/git_repo.dart' show gitOutput;
 
 import 'support/png.dart';
 import 'support/repo.dart';
@@ -155,12 +156,12 @@ void main() {
     }, skip: noGitLfs);
   });
 
-  group('changedIn', () {
-    test('reads the paths git writes as UTF-8, whatever the system encoding '
-        'is', () async {
+  group('a path with a non-ASCII character (#9)', () {
+    test('is read as UTF-8 from every git question, whatever the system '
+        'encoding is', () async {
       // On Windows the system encoding read `é` as `Ã©` (CI, 2026-12-02);
       // elsewhere it is UTF-8 already, so the encoding asked for is checked.
-      final asked = <Encoding?>[];
+      final asked = <List<String>, Encoding?>{};
       final recording = (await GitRepo.open(
         repo.dir,
         runProcess:
@@ -172,7 +173,7 @@ void main() {
               includeParentEnvironment = true,
               stdoutEncoding = systemEncoding,
             }) {
-              if (arguments.contains('diff-tree')) asked.add(stdoutEncoding);
+              asked[arguments] = stdoutEncoding;
               return testGit(
                 executable,
                 arguments,
@@ -183,11 +184,77 @@ void main() {
               );
             },
       ))!;
+      const all = (including: ['test'], excluding: ['test/b_test.dart']);
 
-      expect(await recording.changedIn('HEAD'), isNotEmpty);
-      expect(asked, [utf8]);
+      await recording.changedIn('HEAD');
+      await recording.changedSince('HEAD');
+      await recording.trackedFiles(all);
+      await recording.workingFiles(all);
+      await recording.historyOf('test/goldens/a.png');
+      await recording.branchBase();
+
+      expect(asked, hasLength(greaterThanOrEqualTo(10)));
+      expect(asked.values, everyElement(same(gitOutput)));
     });
 
+    test('is not quoted in what lists files', () async {
+      repo
+        ..write('test/goldens/é.png', 'committed é')
+        ..write('test/goldens/with space.png', 'committed with space');
+      final base = await repo.commit('é and a space');
+      repo.write('test/goldens/é.png', 'é on the branch');
+      await repo.commit('the branch changes é');
+      repo.write('test/goldens/ü.png', 'untracked ü');
+      const goldens = (including: ['test/goldens'], excluding: <String>[]);
+
+      expect(await git.trackedFiles(goldens), [
+        'test/goldens/a.png',
+        'test/goldens/b.png',
+        'test/goldens/with space.png',
+        'test/goldens/é.png',
+      ]);
+      expect(
+        await git.workingFiles(goldens),
+        containsAll(['test/goldens/é.png', 'test/goldens/ü.png']),
+      );
+      expect(await git.changedSince(base), {
+        'test/goldens/é.png',
+        'test/goldens/ü.png',
+      });
+      expect(await git.dirty(), {'test/goldens/ü.png'});
+      expect(
+        await git.trackedFiles((
+          including: ['test/goldens'],
+          excluding: ['test/goldens/é.png'],
+        )),
+        isNot(contains('test/goldens/é.png')),
+        reason: 'an exclude names the path as git lists it',
+      );
+    });
+
+    test(
+      'in the folder the repository is in is its top level as it is',
+      () async {
+        // A home folder such as `C:\Users\José`: read in the system's
+        // encoding, the top level named a folder that does not exist.
+        final parent = Directory.systemTemp.createTempSync('portable_goldens_');
+        addTearDown(() => parent.deleteSync(recursive: true));
+        final dir = Directory('${parent.resolveSymbolicLinksSync()}/José')
+          ..createSync();
+        await Process.run('git', [
+          'init',
+          '--quiet',
+        ], workingDirectory: dir.path);
+
+        final opened = (await GitRepo.open(dir.path, runProcess: testGit))!;
+
+        expect(opened.location.topLevel, endsWith('José'));
+        expect(Directory(opened.location.topLevel).existsSync(), isTrue);
+      },
+    );
+  });
+
+  group('changedIn', () {
     test('lists what a commit added or modified, deletions left out, and '
         'all of a root commit', () async {
       final root = await repo.git(['rev-list', '--max-parents=0', 'HEAD']);
