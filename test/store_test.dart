@@ -218,6 +218,161 @@ void main() {
     expect(builds, 1);
   });
 
+  group('a build that failed before this fill began (#8)', () {
+    const failure = BuildFailure(
+      commit: 'c0ffee',
+      command: 'flutter test --update-goldens test/a_test.dart',
+      message: 'exited 1',
+      output: 'Expected: true\n  Actual: false',
+    );
+    final theFailure = isA<BuildFailure>().having(
+      (f) => f.toJson(),
+      'everything it says',
+      failure.toJson(),
+    );
+    late BaselineStore store;
+    late int builds;
+    setUp(() {
+      store = BaselineStore.open(cache.path, fakeKey());
+      builds = 0;
+    });
+    Future<Built> failing(Directory into) async {
+      builds++;
+      throw failure;
+    }
+
+    Future<Built> counted(Directory into) {
+      builds++;
+      return render(into);
+    }
+
+    // A fill in the test run [run] names, counting how often it is asked.
+    var asked = 0;
+    String? Function() inRun(String? run) => () {
+      asked++;
+      return run;
+    };
+    setUp(() => asked = 0);
+
+    // A fill that starts after the record, as a later test file's process
+    // does: by the clock alone it would build again.
+    Future<void> later(
+      Future<Built> Function(Directory) build, {
+      String? Function()? run,
+    }) async {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final baselines = store.at('c0ffee', 'root');
+      await (run == null
+          ? baselines.fill(build)
+          : baselines.fill(build, run: run));
+    }
+
+    test('in the same flutter test run, is not run again: the later fill '
+        'throws its failure, command and output', () async {
+      await expectLater(
+        store.at('c0ffee', 'root').fill(failing, run: inRun('4242 Thu')),
+        throwsA(theFailure),
+      );
+
+      await expectLater(
+        later(counted, run: inRun('4242 Thu')),
+        throwsA(theFailure),
+      );
+      await expectLater(
+        later(counted, run: inRun('4242 Thu')),
+        throwsA(theFailure),
+      );
+      expect(builds, 1, reason: 'only the first fill built');
+      expect(store.at('c0ffee', 'root').isComplete, isFalse);
+    });
+
+    test('in another run, is built again', () async {
+      await expectLater(
+        store.at('c0ffee', 'root').fill(failing, run: inRun('4242 Thu')),
+        throwsA(isA<BuildFailure>()),
+      );
+
+      await later(counted, run: inRun('5151 Fri'));
+
+      expect(builds, 2);
+      expect(store.at('c0ffee', 'root').isComplete, isTrue);
+    });
+
+    test('outside any run, as in prepare, is built again; and a failure '
+        'outside any run is built again in a run', () async {
+      await expectLater(
+        store.at('c0ffee', 'root').fill(failing, run: inRun('4242 Thu')),
+        throwsA(isA<BuildFailure>()),
+      );
+      await expectLater(later(failing), throwsA(isA<BuildFailure>()));
+      expect(builds, 2, reason: 'prepare tried again');
+
+      await later(counted, run: inRun('4242 Thu'));
+
+      expect(builds, 3, reason: "prepare's failure named no run");
+      expect(store.at('c0ffee', 'root').isComplete, isTrue);
+    });
+
+    test('in a run the OS would not name, is built again', () async {
+      await expectLater(
+        store.at('c0ffee', 'root').fill(failing, run: inRun(null)),
+        throwsA(isA<BuildFailure>()),
+      );
+
+      await later(counted, run: inRun(null));
+
+      expect(builds, 2, reason: 'two unknown runs are not one run');
+    });
+
+    test('is recorded with its run, and the record goes when a build '
+        'finishes', () async {
+      final baselines = store.at('c0ffee', 'root');
+      await expectLater(
+        baselines.fill(failing, run: inRun('4242 Thu')),
+        throwsA(isA<BuildFailure>()),
+      );
+      expect(jsonDecode(baselines.failureRecord.readAsStringSync()), {
+        ...failure.toJson(),
+        'run': '4242 Thu',
+      });
+
+      await later(counted, run: inRun('5151 Fri'));
+
+      expect(baselines.failureRecord.existsSync(), isFalse);
+    });
+
+    test('as 0.6.1 recorded it, with no run, is built again', () async {
+      final baselines = store.at('c0ffee', 'root');
+      baselines.failureRecord
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(failure.toJson()));
+
+      await later(counted, run: inRun('4242 Thu'));
+
+      expect(builds, 1);
+    });
+
+    test('a record that is not one is built past', () async {
+      final baselines = store.at('c0ffee', 'root');
+      baselines.failureRecord
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"commit": "c0ffee", "run": 4242}');
+
+      await later(counted, run: inRun('4242 Thu'));
+
+      expect(builds, 1);
+    });
+
+    test('the run is never asked when no build failed: on Windows the '
+        'asking starts PowerShell', () async {
+      await store.at('c0ffee', 'root').fill(counted, run: inRun('4242 Thu'));
+      await store.at('c0ffee', 'root').fill(counted, run: inRun('4242 Thu'));
+
+      expect(builds, 1);
+      expect(asked, 0);
+    });
+  });
+
   final dart = '${FlutterSdk.current()?.root}/bin/cache/dart-sdk/bin/dart';
 
   test('two processes filling the same baseline at once build it once: the '

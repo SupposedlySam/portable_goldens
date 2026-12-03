@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:portable_goldens/src/process/test_run.dart';
 import 'package:portable_goldens/src/report/report_entry.dart';
-import 'package:portable_goldens/src/report/test_run.dart';
 import 'package:portable_goldens/src/store/atomic_file.dart';
 
 /// The outcomes of the last test run, per checkout: every golden that failed

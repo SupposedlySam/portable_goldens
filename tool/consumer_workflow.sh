@@ -30,6 +30,11 @@
 # every build has a run that matches no test, which `flutter test` exits 79
 # for (#7). Every build must still succeed.
 #
+# A commit whose baseline build fails is built once per `flutter test` run
+# (#8): two test files need it, run one after the other, so the second starts
+# after the failure is recorded. A new run, and `prepare`, try it again. Its
+# setup step counts the builds in a log outside the repository.
+#
 # What it does not cover: a second machine (the cross-machine claim is the
 # key's, and needs two machines), submodules, a shallow clone, and an LFS
 # object that has to be downloaded.
@@ -216,6 +221,52 @@ fi
 cat "$work/stale.txt"
 grep -q 'STALE RESTORE test/goldens/dot.png' "$work/stale.txt" ||
   fail 'verify --restored failed, but not as a stale restore'
+git reset --quiet --hard "$reverted"
+
+step 'A failed build fails the rest of its flutter test run without building again (#8)'
+attempts="$work/attempts.log"
+cp tool/generate.dart "$work/generate.dart"
+cat > tool/generate.dart <<DART
+import 'dart:io';
+
+void main() {
+  File('$(native "$attempts")').writeAsStringSync('build\n', mode: FileMode.append);
+  stderr.writeln('this commit does not build');
+  exitCode = 1;
+}
+DART
+for name in two three; do
+  sed "s#goldens/dot.png#goldens/dot_$name.png#; s#'a dot'#'dot $name'#" \
+    test/dot_test.dart > "test/dot_${name}_test.dart"
+done
+flutter test --update-goldens test/dot_two_test.dart test/dot_three_test.dart > /dev/null ||
+  fail 'flutter test --update-goldens, two more dots'
+git add -A
+git commit --quiet -m 'two more dots, at a commit whose setup step fails'
+# The working tree builds; only the commit's checkout runs the failing step.
+cp "$work/generate.dart" tool/generate.dart
+attempted() { if [[ -f "$attempts" ]]; then wc -l < "$attempts" | tr -d ' '; else echo 0; fi; }
+# One file at a time, so the second starts after the first recorded the
+# failure: the case that used to build again.
+if flutter test --concurrency=1 test/dot_two_test.dart test/dot_three_test.dart \
+  > "$work/failing.txt" 2>&1; then
+  cat "$work/failing.txt"
+  fail 'flutter test passed with a baseline that cannot be built'
+fi
+failures="$(grep -c 'could not build the baselines of commit' "$work/failing.txt" || true)"
+grep -A2 'could not build the baselines of commit' "$work/failing.txt" || true
+[[ "$failures" -ge 2 ]] ||
+  { cat "$work/failing.txt"; fail "$failures test file(s) named the failed build, not both"; }
+[[ "$(attempted)" == 1 ]] ||
+  { cat "$work/failing.txt"; fail "one flutter test run built the failing commit $(attempted) times"; }
+if flutter test --concurrency=1 test/dot_two_test.dart > /dev/null 2>&1; then
+  fail 'the next flutter test run passed'
+fi
+[[ "$(attempted)" == 2 ]] || fail "the next flutter test run did not build again ($(attempted))"
+if dart run portable_goldens:prepare > /dev/null 2>&1; then
+  fail 'prepare passed with a baseline that cannot be built'
+fi
+[[ "$(attempted)" == 3 ]] || fail "prepare did not build again ($(attempted))"
 git reset --quiet --hard "$reverted"
 
 step 'prune --dry-run, then prune'

@@ -18,9 +18,9 @@ export 'src/git/restore.dart' show BlobChange, Restore;
 export 'src/machine/flutter_sdk.dart' show FlutterSdk;
 export 'src/machine/machine_key.dart' show MachineKey;
 export 'src/process/process_runner.dart' show ProcessRunner;
+export 'src/process/test_run.dart' show currentRun;
 export 'src/report/golden_report.dart' show GoldenReport;
 export 'src/report/report_entry.dart' show GoldenOutcome, ReportEntry;
-export 'src/report/test_run.dart' show currentRun;
 export 'src/report/work_summary.dart' show ChangedGolden, WorkSummary;
 export 'src/session/branch_change.dart' show BranchChange;
 export 'src/session/fallback_reason.dart'

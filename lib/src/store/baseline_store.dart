@@ -13,7 +13,7 @@ import 'package:portable_goldens/src/store/last_use.dart';
 /// <root>/<key id>/<commit>/<unit>/         one commit's renders, for one package
 /// <root>/<key id>/<commit>/<unit>/.complete
 /// <root>/<key id>/<commit>/<unit>.lock     held while it is built
-/// <root>/<key id>/<commit>/<unit>.failed   the last build that failed
+/// <root>/<key id>/<commit>/<unit>.failed   the last build that failed, and its run
 /// ```
 ///
 /// The manifest's and each marker's modification time is when they were

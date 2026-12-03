@@ -1285,4 +1285,72 @@ void main() {
       expect(flutter.testRuns, hasLength(2));
     });
   });
+
+  group('a commit whose build failed (#8)', () {
+    // A test file's process: its own session, on the one store, in the
+    // `flutter test` run [run] names (null: outside one, as `prepare` is).
+    MachineGoldens process(FakeFlutter flutter, {String? run}) =>
+        MachineGoldens(
+          packageDir: repo.dir,
+          environment: const {'FLUTTER_ROOT': '/fake/flutter'},
+          key: fakeKey(),
+          cacheRoot: cache.path,
+          runProcess: flutter.call,
+          run: run == null ? null : () => run,
+        );
+
+    Future<BuildFailure> failedIn(String run) async {
+      try {
+        await process(
+          FakeFlutter(testExitCode: 1),
+          run: run,
+        ).baselineFor('test/goldens/a.png');
+      } on BuildFailure catch (failure) {
+        return failure;
+      }
+      fail('the build did not fail');
+    }
+
+    test('fails every later test file of the same run at once, with the '
+        'same failure, and builds nothing more', () async {
+      final failure = await failedIn('4242 Thu');
+
+      for (final golden in ['test/goldens/a.png', 'test/goldens/b.png']) {
+        final later = FakeFlutter();
+        await expectLater(
+          process(later, run: '4242 Thu').baselineFor(golden),
+          throwsA(
+            isA<BuildFailure>().having(
+              (f) => f.toJson(),
+              'everything it says',
+              failure.toJson(),
+            ),
+          ),
+        );
+        expect(later.testRuns, isEmpty, reason: '$golden built again');
+      }
+    });
+
+    test('is built again in the next run', () async {
+      await failedIn('4242 Thu');
+      final next = FakeFlutter();
+
+      final baseline = await process(
+        next,
+        run: '5151 Fri',
+      ).baselineFor('test/goldens/a.png');
+
+      expect(baseline, isA<MachineBaseline>());
+      expect(next.testRuns, isNotEmpty);
+    });
+
+    test('is built again by prepare, which is in no run', () async {
+      final failure = await failedIn('4242 Thu');
+      final prepare = FakeFlutter();
+
+      await process(prepare).build(failure.commit);
+
+      expect(prepare.testRuns, isNotEmpty);
+    });
+  });
 }

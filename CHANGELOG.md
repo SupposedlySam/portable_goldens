@@ -1,3 +1,15 @@
+## 0.6.2
+
+A commit whose baseline build failed is built once per `flutter test` run, not once per test file.
+([#8](https://github.com/SupposedlySam/portable_goldens/issues/8))
+
+- `flutter test` runs each test file in a process of its own. A test file that started after a
+  build had failed treated the failure as stale and built the commit again, so every test file
+  that needed it rebuilt it, one after another under the lock, and the files waiting behind them
+  hit the test timeout. The failure is now recorded with the run it happened in, and every later
+  golden of that run fails at once with it, its command and output included.
+- The next `flutter test` run, and `prepare`, build the commit again, as before.
+
 ## 0.6.1
 
 An extra test run that matches no test no longer fails the build.

@@ -31,11 +31,18 @@ const baseEnvironmentVariable = 'PORTABLE_GOLDENS_BASE';
 final class MachineGoldens {
   /// The baselines of the package at [packageDir].
   ///
+  /// `run` names the `flutter test` run this process is in, such as
+  /// `currentRun`: a commit whose build failed in that run fails every later
+  /// golden of the run with the same [BuildFailure], and is not built again.
+  /// Without it, as in the commands, each process tries a failed build
+  /// again.
+  ///
   /// The rest is for tests: a fake `key` stands in for an OS update, a
   /// `runProcess` for `flutter` and `git`.
   new({
     required this.packageDir,
     Map<String, String>? environment,
+    this._run,
     this._key,
     this._cacheRoot,
     this._runProcess = Process.run,
@@ -48,6 +55,7 @@ final class MachineGoldens {
   final Map<String, String> environment;
 
   final MachineKey? _key;
+  final String? Function()? _run;
   final String? _cacheRoot;
   final ProcessRunner _runProcess;
 
@@ -181,6 +189,7 @@ final class MachineGoldens {
       base: base,
       changed: await repo.changedSince(base),
       dirty: await repo.dirty(),
+      run: _run,
     );
   }
 }

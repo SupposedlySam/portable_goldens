@@ -146,7 +146,8 @@ final class ActiveSession extends GoldensSession {
     required this.base,
     required this.changed,
     required this.dirty,
-  });
+    String? Function()? run,
+  }) : _readRun = run;
 
   /// The repository the package is in.
   final GitRepo repo;
@@ -169,6 +170,12 @@ final class ActiveSession extends GoldensSession {
 
   final _fills = <String, Future<void>>{};
   final _fullFills = <String, Future<void>>{};
+
+  // The `flutter test` run this process is in, asked once and only when a
+  // build failed or had failed; null outside one. A build that failed in
+  // this run is not tried again in it ([CommitBaselines.fill]).
+  final String? Function()? _readRun;
+  late final String? _run = _readRun?.call();
 
   // The package's folder in the cache, apart from baselines built with
   // other setup steps or test markers.
@@ -333,7 +340,7 @@ final class ActiveSession extends GoldensSession {
   }) async {
     await (_fills[commit] ??= store
         .at(commit, _unit)
-        .fill((into) => builder.build(commit, into)));
+        .fill((into) => builder.build(commit, into), run: () => _run));
     final marker = store.at(commit, _unit).marker;
     if (marker != null &&
         marker.narrowed &&
@@ -349,6 +356,7 @@ final class ActiveSession extends GoldensSession {
       .fill(
         (into) => builder.build(commit, into, narrow: false),
         replacingNarrowed: true,
+        run: () => _run,
       );
 
   @override

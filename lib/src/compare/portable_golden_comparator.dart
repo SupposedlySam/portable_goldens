@@ -8,6 +8,7 @@ import 'package:portable_goldens/src/compare/notices.dart';
 import 'package:portable_goldens/src/git/committed_file.dart';
 import 'package:portable_goldens/src/git/path_style.dart';
 import 'package:portable_goldens/src/git/sha.dart';
+import 'package:portable_goldens/src/process/test_run.dart';
 import 'package:portable_goldens/src/report/golden_report.dart';
 import 'package:portable_goldens/src/report/report_entry.dart';
 import 'package:portable_goldens/src/session/fallback_reason.dart';
@@ -97,6 +98,7 @@ final class PortableGoldenComparator extends LocalFileComparator {
         final goldens = _shared[dir] ??= MachineGoldens(
           packageDir: dir,
           environment: env,
+          run: currentRun,
         );
         goldenFileComparator = PortableGoldenComparator(
           local.basedir.resolve('portable_goldens.dart'),

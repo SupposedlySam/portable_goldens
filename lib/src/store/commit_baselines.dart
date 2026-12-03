@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:portable_goldens/src/store/build_failure.dart';
 import 'package:portable_goldens/src/store/completion_marker.dart';
 import 'package:portable_goldens/src/store/exclusive_lock.dart';
+import 'package:portable_goldens/src/store/failure_record.dart';
 import 'package:portable_goldens/src/store/file_entries.dart';
 import 'package:portable_goldens/src/store/last_use.dart';
 
@@ -27,6 +27,10 @@ final class CommitBaselines {
 
   /// The record of the last failed build: `<commit>/<unit>.failed`.
   File get failureRecord => File('${commitDir.path}/$unit.failed');
+
+  FailureRecord get _failures => FailureRecord(failureRecord);
+
+  static String? _outsideAnyRun() => null;
 
   File get _lockFile => File('${commitDir.path}/$unit.lock');
 
@@ -162,8 +166,11 @@ final class CommitBaselines {
   ///   This holds even where the lock does not, such as a cache on a network
   ///   share.
   ///
-  /// A build that failed while this one waited is not run again: its record
-  /// is newer than the wait, so its error is rethrown as [BuildFailure].
+  /// A build that failed is not run again, and its [BuildFailure] is
+  /// rethrown, when it failed while this one waited for the lock, or in the
+  /// same `flutter test` run, which [run] names
+  /// ([RecordedFailure.answers]). [run] is asked only then; by default
+  /// there is none, as in `prepare`, where every call tries again.
   ///
   /// With [replacingNarrowed], a folder a narrowed build finished
   /// ([CompletionMarker.narrowed]) counts as not there, and is replaced the
@@ -172,6 +179,7 @@ final class CommitBaselines {
   Future<void> fill(
     Future<Built> Function(Directory into) build, {
     bool replacingNarrowed = false,
+    String? Function() run = _outsideAnyRun,
   }) async {
     bool done() => switch (marker) {
       null => false,
@@ -182,7 +190,10 @@ final class CommitBaselines {
     final waitedFrom = DateTime.now();
     await ExclusiveLock(_lockFile).hold(() async {
       if (done()) return;
-      if (_failureSince(waitedFrom) case final failure?) throw failure;
+      if (_failures.read() case final recorded?
+          when recorded.answers(since: waitedFrom, currentRun: run)) {
+        throw recorded.failure;
+      }
       _sweep();
       final temp = Directory(
         '${commitDir.path}/$_tempPrefix$pid-'
@@ -194,7 +205,7 @@ final class CommitBaselines {
         try {
           built = await build(temp);
         } on BuildFailure catch (failure) {
-          failureRecord.writeAsStringSync(jsonEncode(failure.toJson()));
+          _failures.write(failure, run: run());
           rethrow;
         }
         CompletionMarker(
@@ -206,29 +217,11 @@ final class CommitBaselines {
           narrowed: built.narrowed,
         ).writeTo(temp);
         _moveIntoPlace(temp, done);
-        if (failureRecord.existsSync()) failureRecord.deleteSync();
+        _failures.clear();
       } finally {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
       }
     });
-  }
-
-  // The failure another process recorded after [since], while this one
-  // waited for the lock.
-  BuildFailure? _failureSince(DateTime since) {
-    final record = failureRecord;
-    if (!record.existsSync() || !record.lastModifiedSync().isAfter(since)) {
-      return null;
-    }
-    try {
-      if (jsonDecode(record.readAsStringSync())
-          case final Map<String, Object?> json) {
-        return BuildFailure.fromJson(json);
-      }
-    } on FormatException {
-      // Half written or not a record: build again, as if there were none.
-    }
-    return null;
   }
 
   // Where the lock does not hold, another process may have finished first;

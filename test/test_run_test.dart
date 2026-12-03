@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:portable_goldens/src/report/test_run.dart';
+import 'package:portable_goldens/src/process/test_run.dart';
 
 /// Answers each process launch with the next of [answers], and records it.
 final class FakeRunner {

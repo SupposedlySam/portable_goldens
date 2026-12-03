@@ -211,6 +211,11 @@ into a shell) and the end of its output. The usual cause is an old commit that n
 with today's SDK. Re-render the png on your branch and commit it: its baseline moves to a commit
 that builds.
 
+A commit is built at most once per `flutter test` run: once its build has failed, every later
+golden of the run that needs it fails at once with the same message, rather than building it
+again. The next run, and `prepare`, try again, so a failure that has passed (no network for
+`pub get`, say) does not stay.
+
 **Before pushing.** `verify` checks that each png the branch committed is what its commit draws
 on this machine. A png committed before its last code change, or with only part of the code
 (`git add -p`, a rebase that split a commit), is a picture no commit can draw, and nothing else
@@ -556,7 +561,7 @@ Set `PORTABLE_GOLDENS_CACHE` to put it somewhere else. The layout:
 <cache>/<key id>/<commit>/<unit>/         one commit's renders, for one package
 <cache>/<key id>/<commit>/<unit>/.complete
 <cache>/<key id>/<commit>/<unit>.lock     held while it is built
-<cache>/<key id>/<commit>/<unit>.failed   the last build that failed
+<cache>/<key id>/<commit>/<unit>.failed   the last build that failed, and the test run it was in
 <cache>/<key id>/<commit>/.<unit>.tmp-*   a build in progress, and its checkout
 ```
 
@@ -623,7 +628,10 @@ commit, so the build is safe to race:
 
 - **A lock.** `<unit>.lock` takes an advisory `fcntl` lock, which the OS releases when its process
   dies. The second process waits for it, then finds the folder complete and builds nothing. If the
-  first build failed while it waited, it gets that failure instead of running the build again.
+  first build failed while it waited, or earlier in the same `flutter test` run, it gets that
+  failure instead of running the build again. A test process tells its run by its parent: `flutter
+  test` starts every test file's process from one tool process, whose pid and start time name the
+  run.
 - **Build, mark, rename.** The images and the `.complete` marker are written to a temporary
   folder, which is renamed into place in one atomic step. A folder without the marker is treated
   as missing and rebuilt, so a half-written baseline is never read as a good one, even where the
