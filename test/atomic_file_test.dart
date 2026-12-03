@@ -14,10 +14,12 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
-  // The files in [dir] other than [file]: what a write left behind.
+  // The names of the files in [dir] other than [file]: what a write left
+  // behind. By name, since Windows lists `\` where [file] has `/`.
   List<String> leftBehind() => [
     for (final entry in dir.listSync())
-      if (entry.path != file.path) entry.path,
+      if (entry.uri.pathSegments.last != 'manifest.json')
+        entry.uri.pathSegments.last,
   ];
 
   PathAccessException refused(String path) => PathAccessException(
