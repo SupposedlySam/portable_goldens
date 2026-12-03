@@ -11,6 +11,11 @@ A golden whose path has a non-ASCII letter, such as `test/goldens/é.png`, is na
   system's encoding, a repository in a folder such as `C:\Users\José` had a top level that did
   not exist.
 
+Also fixed, on Windows: when several test processes open a new machine's cache at once, one of
+them could crash with `PathAccessException: Cannot rename file ... manifest.json (Access is
+denied)`. Windows refuses such a rename for a moment while another process renames onto the same
+file. The rename is now tried again for about a second.
+
 ## 0.6.2
 
 A commit whose baseline build failed is built once per `flutter test` run, not once per test file.
