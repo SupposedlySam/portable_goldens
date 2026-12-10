@@ -639,9 +639,14 @@ commit, so the build is safe to race:
   list.
 - **A sweep.** A build killed before its own cleanup (by SIGKILL, say) leaves its temporary folder
   and checkout behind. The next build of that unit deletes every `.<unit>.tmp-*` under the lock,
-  and its `git worktree prune` drops the dead checkout's registration. Killing a test process does
-  not kill a `flutter test` it started: that orphan runs on in its checkout until the sweep
-  deletes it or it finishes, and nothing reads what it wrote.
+  and its `git worktree prune` drops the dead checkout's registration.
+- **No orphans.** A build's processes (`pub get`, the setup steps, `flutter test`) run under a
+  small watchdog, run by the SDK's `dart`, that the test process holds a pipe to. However the
+  test process dies, SIGKILL included, the pipe closes, and the watchdog stops the build's
+  process with every process under it. The watchdog also checks every few seconds that the
+  `flutter test` run the test process belongs to still runs: when that run is killed, its test
+  processes can outlive it, and the build stops all the same. Before 0.6.4 a killed run left its
+  build's `flutter test` running; once a sweep deleted its checkout, it could hang there for good.
 - **An atomic manifest.** Every test process opens the store at once, so `manifest.json` is
   written to a temporary file and renamed into place. A manifest that cannot be read is rewritten,
   and the baselines beside it are kept: only a readable manifest of another key empties the

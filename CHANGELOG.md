@@ -1,3 +1,23 @@
+## 0.6.4
+
+A baseline build no longer outlives the test process that started it.
+([#10](https://github.com/SupposedlySam/portable_goldens/issues/10))
+
+- A build runs `flutter test` as a child of a test process. When that test process was killed
+  mid-build (by a test runner, an agent, a CI timeout), its `flutter test` ran on with nobody
+  waiting for it. Once a later build swept its checkout away as a killed build's leftovers, it
+  could hang in the deleted folder for good: one was found after seven days.
+- A build's processes (`pub get`, the setup steps, every `flutter test` run) now run under a small
+  watchdog, run by the SDK's own `dart`. The test process holds a pipe to it and never writes it.
+  However the test process ends, SIGKILL included, the pipe closes, and the watchdog stops the
+  build's process with every process under it: `taskkill /t` on Windows, a `ps` walk elsewhere.
+- Killing `flutter test` itself does not end its test processes: they outlived it (measured), and
+  so would their builds. In a test process, the watchdog also checks every 5 seconds that the
+  `flutter test` process of the run is still there, by its pid and start time, and stops the
+  build when it is not. The commands, which run in no `flutter test`, have the pipe alone.
+- A build's output and exit codes are as before, except that a process killed by a signal is
+  reported as exiting 128 plus the signal's number, as a shell reports it.
+
 ## 0.6.3
 
 A golden whose path has a non-ASCII letter, such as `test/goldens/é.png`, is named as it is.
