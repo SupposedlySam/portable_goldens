@@ -8,6 +8,10 @@ import 'dart:io';
 /// start time; the start time tells a reused pid apart.
 String? currentRun() => ProcessTable.current.runOf(pid);
 
+/// The pid of the process [currentRun] names: the `flutter test` tool, in a
+/// test process. Null where it cannot be told.
+int? currentRunner() => ProcessTable.current.parentOf(pid);
+
 /// Runs a process to its end, as `Process.runSync` does.
 typedef SyncProcessRunner = ProcessResult Function(
   String executable,
@@ -35,6 +39,13 @@ sealed class ProcessTable {
   }
 
   String? _runOf(int child);
+
+  /// The pid of process [child]'s parent, or null when it cannot be read.
+  /// Never throws.
+  int? parentOf(int child) => switch (runOf(child)?.split(' ').first) {
+    final parent? => int.tryParse(parent),
+    null => null,
+  };
 
   // The trimmed output of a run that succeeded; empty otherwise.
   String _ask(String executable, List<String> arguments) {
