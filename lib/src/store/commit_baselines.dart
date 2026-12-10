@@ -242,8 +242,14 @@ final class CommitBaselines {
   // Deletes what builds of [unit] left in [commitDir] when they were killed
   // before their own cleanup: `.<unit>.tmp-*`, the temporary folder and the
   // checkout beside it. Called under the lock, so none of them is a build
-  // still running here; a build orphaned by a killed test process may still
-  // be running in one, and fails, which nothing is waiting for.
+  // still running here.
+  //
+  // Retracted: this said a build orphaned by a killed test process "may
+  // still be running in one, and fails, which nothing is waiting for". It
+  // did not fail: a `flutter test` whose checkout this deleted hung in the
+  // deleted folder for seven days (#10). A build's processes now run under a
+  // ProcessTether, which stops them when the test process dies, so none is
+  // left running here to delete the folder from under.
   void _sweep() {
     for (final entity in entries) {
       if (entity is Directory && nameOf(entity).startsWith(_tempPrefix)) {

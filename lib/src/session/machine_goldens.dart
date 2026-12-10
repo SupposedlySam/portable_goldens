@@ -37,15 +37,21 @@ final class MachineGoldens {
   /// Without it, as in the commands, each process tries a failed build
   /// again.
   ///
+  /// `runner` gives the pid of the process running that run, such as
+  /// `currentRunner`: a build stops when that process has ended, as when
+  /// `flutter test` is killed, though this test process lives on (#10).
+  ///
   /// The rest is for tests: a fake `key` stands in for an OS update, a
-  /// `runProcess` for `flutter` and `git`.
+  /// `runProcess` for `flutter` and `git`. Without one, `git` runs with
+  /// `Process.run`, and a build's processes under a `ProcessTether`.
   new({
     required this.packageDir,
     Map<String, String>? environment,
     this._run,
+    this._runner,
     this._key,
     this._cacheRoot,
-    this._runProcess = Process.run,
+    this._runProcess,
   }) : environment = environment ?? Platform.environment;
 
   /// The package's folder.
@@ -56,8 +62,9 @@ final class MachineGoldens {
 
   final MachineKey? _key;
   final String? Function()? _run;
+  final int? Function()? _runner;
   final String? _cacheRoot;
-  final ProcessRunner _runProcess;
+  final ProcessRunner? _runProcess;
 
   late final Future<GoldensSession> _session = _open();
 
@@ -159,7 +166,10 @@ final class MachineGoldens {
     if (sdk == null) {
       return const FallbackSession(SessionFallback.sdkNotFound);
     }
-    final repo = await GitRepo.open(packageDir, runProcess: _runProcess);
+    final repo = await GitRepo.open(
+      packageDir,
+      runProcess: _runProcess ?? Process.run,
+    );
     if (repo == null) {
       return const FallbackSession(SessionFallback.notInRepository);
     }
@@ -185,6 +195,7 @@ final class MachineGoldens {
         // every question, so every golden fails naming it.
         config: BuildConfig.read(packageDir),
         runProcess: _runProcess,
+        runner: _runner,
       ),
       base: base,
       changed: await repo.changedSince(base),

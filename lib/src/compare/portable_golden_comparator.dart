@@ -99,6 +99,7 @@ final class PortableGoldenComparator extends LocalFileComparator {
           packageDir: dir,
           environment: env,
           run: currentRun,
+          runner: currentRunner,
         );
         goldenFileComparator = PortableGoldenComparator(
           local.basedir.resolve('portable_goldens.dart'),

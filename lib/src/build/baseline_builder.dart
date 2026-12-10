@@ -9,6 +9,7 @@ import 'package:portable_goldens/src/build/throwaway_checkout.dart';
 import 'package:portable_goldens/src/git/git_repo.dart';
 import 'package:portable_goldens/src/machine/flutter_sdk.dart';
 import 'package:portable_goldens/src/process/process_runner.dart';
+import 'package:portable_goldens/src/process/process_tether.dart';
 import 'package:portable_goldens/src/process/shell.dart';
 import 'package:portable_goldens/src/store/build_failure.dart';
 
@@ -25,12 +26,21 @@ const childEnvironmentVariable = 'PORTABLE_GOLDENS_CHILD';
 /// Renders one commit's goldens on this machine.
 final class BaselineBuilder {
   /// A builder for [repo]'s package, running the `flutter` of [sdk].
+  ///
+  /// Without [runProcess], each build's processes run under a
+  /// [ProcessTether], so none of them outlives the process that started the
+  /// build (#10). A test's [runProcess] runs them as it likes.
+  ///
+  /// `runner` gives the pid of a process the build runs only while, such as
+  /// the `flutter test` tool of this test process: its `flutter_tester`
+  /// processes outlive it when it is killed, and so would a build.
   new({
     required this.repo,
     required this.sdk,
     required this.environment,
     this.config = BuildConfig.none,
-    ProcessRunner runProcess = Process.run,
+    ProcessRunner? runProcess,
+    this._runner,
   }) : _run = runProcess;
 
   /// The repository the commits are in.
@@ -47,7 +57,8 @@ final class BaselineBuilder {
   /// are found by.
   final BuildConfig config;
 
-  final ProcessRunner _run;
+  final ProcessRunner? _run;
+  final int? Function()? _runner;
 
   /// Whether this process is itself a child build.
   bool get isChild => environment[childEnvironmentVariable] == '1';
@@ -103,18 +114,27 @@ final class BaselineBuilder {
             '($childEnvironmentVariable=1)',
       );
     }
-    return await ThrowawayCheckout.use(
-      repo,
-      commit,
-      '${into.path}-checkout',
-      (checkout) async => await _render(
-        commit,
-        checkout,
-        into,
-        targets: narrow ? await _changedGoldens(commit) : const [],
-      ),
-    );
+    return await ThrowawayCheckout.use(repo, commit, '${into.path}-checkout', (
+      checkout,
+    ) async {
+      final targets = narrow ? await _changedGoldens(commit) : const <String>[];
+      return await _withRunner(
+        (run) => _render(commit, checkout, into, run, targets: targets),
+      );
+    });
   }
+
+  // Runs [body] with the runner a build's processes run with: the test's,
+  // or a tether's for this one build.
+  Future<T> _withRunner<T>(Future<T> Function(ProcessRunner run) body) =>
+      switch (_run) {
+        final run? => body(run),
+        null => ProcessTether.use(
+          sdk.dart,
+          body,
+          whileRunning: _runner?.call(),
+        ),
+      };
 
   // The pngs under `test/` that [commit] added or modified, package-relative:
   // the goldens whose baseline is its render. Empty when git cannot say, so
@@ -130,7 +150,8 @@ final class BaselineBuilder {
   Future<Built> _render(
     String commit,
     ThrowawayCheckout checkout,
-    Directory into, {
+    Directory into,
+    ProcessRunner runProcess, {
     required List<String> targets,
   }) async {
     final package = checkout.packageDir;
@@ -206,13 +227,14 @@ final class BaselineBuilder {
       );
     }
 
-    Future<ProcessResult?> runFlutter(List<String> args) async => await _run(
-      flutter,
-      args,
-      workingDirectory: package,
-      environment: env,
-      includeParentEnvironment: false,
-    );
+    Future<ProcessResult?> runFlutter(List<String> args) async =>
+        await runProcess(
+          flutter,
+          args,
+          workingDirectory: package,
+          environment: env,
+          includeParentEnvironment: false,
+        );
 
     Future<void> step(
       List<String> args,
@@ -235,7 +257,7 @@ final class BaselineBuilder {
       check(
         await shell.run(
           command,
-          runner: _run,
+          runner: runProcess,
           workingDirectory: package,
           environment: env,
         ),
